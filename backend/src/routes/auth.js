@@ -1,0 +1,66 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { config } from '../config.js';
+import { findPasswordAccount, hashPassword, requireAuth, signJwt, validate } from '../lib/auth.js';
+import { User } from '../models/index.js';
+
+const router = Router();
+
+function setAuthCookie(res, token) {
+  res.cookie('access_token', token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: config.isProduction,
+    maxAge: config.jwtTtlSeconds * 1000,
+  });
+}
+
+const loginSchema = z.object({
+  email: z.string().trim().toLowerCase().max(254).email(),
+  password: z.string().min(1).max(128),
+});
+
+function sendSession(res, user, status = 200) {
+  const token = signJwt({ sub: String(user._id), role: user.role });
+  setAuthCookie(res, token);
+  return res.status(status).json({
+    token,
+    user: {
+      id: String(user._id),
+      role: user.role,
+      name: user.name,
+      email: user.email,
+      storeIds: (user.storeIds || []).map(String),
+    },
+  });
+}
+
+function login(...roles) {
+  return async (req, res) => {
+    const { email, password } = req.body;
+    const user = await findPasswordAccount(email, password, roles);
+    sendSession(res, user);
+  };
+}
+
+router.post('/admin/login', validate(loginSchema), login('admin', 'store_manager'));
+router.post('/vendor/login', validate(loginSchema), login('vendor', 'admin'));
+router.post('/customer/login', validate(loginSchema), login('customer'));
+router.post('/customer/register', validate(loginSchema.extend({
+  password: z.string().min(8).max(128),
+})), async (req, res) => {
+  const { email, password } = req.body;
+  const user = await User.create({ email, role: 'customer', passwordHash: hashPassword(password) });
+  sendSession(res, user, 201);
+});
+
+router.post('/logout', (_req, res) => {
+  res.clearCookie('access_token');
+  res.json({ ok: true });
+});
+
+router.get('/me', requireAuth, (req, res) => {
+  res.json({ user: req.user });
+});
+
+export default router;

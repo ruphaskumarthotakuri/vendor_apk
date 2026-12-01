@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320">
+  <rect width="320" height="320" rx="32" fill="#F9F0DF"/>
+  <circle cx="160" cy="128" r="64" fill="#8A4F1D" fill-opacity="0.14"/>
+  <rect x="114" y="84" width="92" height="88" rx="18" fill="#8A4F1D"/>
+  <text x="160" y="135" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#FFFFFF">GB</text>
+  <text x="160" y="230" text-anchor="middle" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#1C241E">TOOR DAL</text>
+  <text x="160" y="258" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="600" fill="#5A665E">1 KG</text>
+</svg>

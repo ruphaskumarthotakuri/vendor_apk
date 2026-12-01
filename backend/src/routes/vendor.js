@@ -1,0 +1,319 @@
+/**
+ * Vendor API routes — /api/v1/vendor/*
+ * Vendors are local shop owners who manage their own store's products, inventory, and orders.
+ * Identity is always derived from the JWT, never trusted from the request body.
+ */
+import { Router } from 'express';
+import { assertVendorScope, hashPassword, requireAuth, requireRole, validate } from '../lib/auth.js';
+import {
+  Inventory,
+  InventoryLog,
+  Notification,
+  Order,
+  Product,
+  ProductApprovalRequest,
+  Settlement,
+  Store,
+  User,
+  Vendor,
+  VendorRegistration,
+} from '../models/index.js';
+import { ApiError } from '../domain.js';
+import { viewHandoverCode } from '../services/delivery.js';
+import { transitionOrder } from '../services/orderService.js';
+
+export function createVendorRouter({ getIo = () => null } = {}) {
+  const router = Router();
+
+  /* ─────────── PUBLIC: Vendor self-registration ─────────── */
+  router.post('/register', async (req, res, next) => {
+    try {
+      const { ownerName, phone, email, shopName, shopCategory, shopAddress, villageName, pinCode, coordinates, bankDetails } = req.body;
+      if (!ownerName || !phone || !shopName) throw new ApiError(400, 'VALIDATION_ERROR', 'ownerName, phone, shopName required.');
+      const existing = await VendorRegistration.findOne({ phone }).lean();
+      if (existing) throw new ApiError(409, 'DUPLICATE_RESOURCE', 'A registration with this phone already exists.');
+      const reg = await VendorRegistration.create({ ownerName, phone, email, shopName, shopCategory, shopAddress, villageName, pinCode, coordinates: coordinates || [], bankDetails: bankDetails || {} });
+      res.status(201).json({ ok: true, registrationId: reg._id, status: reg.status });
+    } catch (err) { next(err); }
+  });
+
+  /* ─────────── PUBLIC: Check registration status ─────────── */
+  router.get('/registration-status/:phone', async (req, res, next) => {
+    try {
+      const reg = await VendorRegistration.findOne({ phone: req.params.phone }).lean();
+      if (!reg) throw new ApiError(404, 'NOT_FOUND', 'No registration found for this phone.');
+      res.json({ status: reg.status, rejectionReason: reg.rejectionReason, shopName: reg.shopName });
+    } catch (err) { next(err); }
+  });
+
+  /* ─────────── All routes below require vendor auth ─────────── */
+  router.use(requireAuth);
+  router.use(requireRole('admin', 'vendor'));
+
+  /** Resolve vendor's stores from the JWT user */
+  async function getVendorStores(user) {
+    if (user.role === 'admin') return null; // admin sees all
+    return user.storeIds;
+  }
+
+  /* ─────────── Dashboard ─────────── */
+  router.get('/dashboard', async (req, res, next) => {
+    try {
+      const storeIds = await getVendorStores(req.user);
+      const filter = storeIds ? { store: { $in: storeIds } } : {};
+      const today = new Date(); today.setHours(0, 0, 0, 0);
+      const [orders, inventory, pendingSettlements] = await Promise.all([
+        Order.find({ ...filter, createdAt: { $gte: today } }).lean(),
+        Inventory.find(filter).lean(),
+        Settlement.find({ ...(storeIds ? { store: { $in: storeIds } } : {}), status: 'pending' }).lean(),
+      ]);
+      const byStatus = s => orders.filter(o => o.status === s).length;
+      const todaySales = orders.filter(o => ['delivered'].includes(o.status)).reduce((s, o) => s + (o.pricing?.totalPaise || 0), 0);
+      res.json({
+        todayOrders: orders.length,
+        pending: byStatus('placed'),
+        preparing: byStatus('confirmed') + byStatus('preparing'),
+        completed: byStatus('delivered'),
+        cancelled: byStatus('cancelled'),
+        todaySalesPaise: todaySales,
+        activeProducts: inventory.filter(i => i.active).length,
+        outOfStock: inventory.filter(i => i.availableQty === 0 && i.active).length,
+        lowStock: inventory.filter(i => i.availableQty > 0 && i.availableQty <= 5 && i.active).length,
+        pendingSettlements: pendingSettlements.length,
+        pendingSettlementPaise: pendingSettlements.reduce((s, st) => s + (st.netEarningsPaise || 0), 0),
+      });
+    } catch (err) { next(err); }
+  });
+
+  /* ─────────── Catalogue search (read-only) ─────────── */
+  router.get('/catalogue', async (req, res, next) => {
+    try {
+      const { q = '', page = 1, limit = 20 } = req.query;
+      const skip = (Number(page) - 1) * Math.min(Number(limit), 50);
+      const qFilter = q ? { $or: [{ name: { $regex: q, $options: 'i' } }, { nameTe: { $regex: q, $options: 'i' } }, { aliases: { $elemMatch: { $regex: q, $options: 'i' } } }, { sku: { $regex: q, $options: 'i' } }] } : {};
+      const [items, total] = await Promise.all([
+        Product.find({ ...qFilter, active: true }).sort({ name: 1 }).skip(skip).limit(Number(limit)).lean(),
+        Product.countDocuments({ ...qFilter, active: true }),
+      ]);
+      res.json({ items, total, page: Number(page) });
+    } catch (err) { next(err); }
+  });
+
+  /* ─────────── Store inventory ─────────── */
+  router.get('/store/:storeId/inventory', async (req, res, next) => {
+    try {
+      assertVendorScope(req.user, req.params.storeId);
+      const { page = 1, limit = 50 } = req.query;
+      const skip = (Number(page) - 1) * Math.min(Number(limit), 100);
+      const [items, total] = await Promise.all([
+        Inventory.find({ store: req.params.storeId }).populate('product', 'name nameTe sku imageUrl unit category').sort({ updatedAt: -1 }).skip(skip).limit(Number(limit)).lean(),
+        Inventory.countDocuments({ store: req.params.storeId }),
+      ]);
+      res.json({ items, total, page: Number(page) });
+    } catch (err) { next(err); }
+  });
+
+  /* Add existing catalogue product to vendor's store */
+  router.post('/store/:storeId/inventory', async (req, res, next) => {
+    try {
+      assertVendorScope(req.user, req.params.storeId);
+      const { productId, pricePaise, mrpPaise, availableQty = 0 } = req.body;
+      if (!productId || !pricePaise) throw new ApiError(400, 'VALIDATION_ERROR', 'productId and pricePaise required.');
+      const product = await Product.findById(productId).lean();
+      if (!product) throw new ApiError(404, 'NOT_FOUND', 'Product not found.');
+      const inv = await Inventory.findOneAndUpdate(
+        { store: req.params.storeId, product: productId },
+        { $set: { pricePaise, mrpPaise: mrpPaise || product.mrpPaise, active: true }, $setOnInsert: { availableQty } },
+        { upsert: true, new: true }
+      );
+      res.status(201).json({ ok: true, inventory: inv });
+    } catch (err) { next(err); }
+  });
+
+  /* Update stock / price for a single inventory row */
+  router.put('/store/:storeId/inventory/:productId', async (req, res, next) => {
+    try {
+      assertVendorScope(req.user, req.params.storeId);
+      const { availableQty, pricePaise, mrpPaise, active } = req.body;
+      const inv = await Inventory.findOne({ store: req.params.storeId, product: req.params.productId });
+      if (!inv) throw new ApiError(404, 'NOT_FOUND', 'Inventory row not found.');
+      const before = inv.availableQty;
+      if (availableQty !== undefined) inv.availableQty = Number(availableQty);
+      if (pricePaise !== undefined) inv.pricePaise = Number(pricePaise);
+      if (mrpPaise !== undefined) inv.mrpPaise = Number(mrpPaise);
+      if (active !== undefined) inv.active = Boolean(active);
+      await inv.save();
+      // Log the change
+      if (availableQty !== undefined && Number(availableQty) !== before) {
+        await InventoryLog.create({ store: req.params.storeId, product: req.params.productId, changeType: 'adjustment', quantityBefore: before, quantityChange: Number(availableQty) - before, quantityAfter: Number(availableQty), reason: req.body.reason || 'vendor update', actorId: req.user.id });
+      }
+      res.json({ ok: true, inventory: inv });
+    } catch (err) { next(err); }
+  });
+
+  /* Bulk inventory update */
+  router.put('/store/:storeId/inventory', async (req, res, next) => {
+    try {
+      assertVendorScope(req.user, req.params.storeId);
+      const { updates } = req.body; // [{productId, availableQty, pricePaise}]
+      if (!Array.isArray(updates) || !updates.length) throw new ApiError(400, 'VALIDATION_ERROR', 'updates array required.');
+      const results = await Promise.all(updates.map(async ({ productId, availableQty, pricePaise, mrpPaise }) => {
+        const inv = await Inventory.findOneAndUpdate({ store: req.params.storeId, product: productId }, { $set: { ...(availableQty !== undefined && { availableQty }), ...(pricePaise !== undefined && { pricePaise }), ...(mrpPaise !== undefined && { mrpPaise }) } }, { new: true });
+        return inv;
+      }));
+      res.json({ ok: true, updated: results.filter(Boolean).length });
+    } catch (err) { next(err); }
+  });
+
+  /* ─────────── New product requests ─────────── */
+  router.post('/products/request', async (req, res, next) => {
+    try {
+      const { storeId, product } = req.body;
+      if (!storeId || !product?.name || !product?.mrpPaise || !product?.pricePaise) throw new ApiError(400, 'VALIDATION_ERROR', 'storeId and product.name, mrpPaise, pricePaise required.');
+      assertVendorScope(req.user, storeId);
+      // Find vendor id from storeId
+      const store = await Store.findById(storeId).lean();
+      if (!store) throw new ApiError(404, 'NOT_FOUND', 'Store not found.');
+      const request = await ProductApprovalRequest.create({ vendorId: store.vendor, storeId, submittedBy: req.user.id, product });
+      res.status(201).json({ ok: true, requestId: request._id, status: request.status });
+    } catch (err) { next(err); }
+  });
+
+  router.get('/products/requests', async (req, res, next) => {
+    try {
+      const storeIds = await getVendorStores(req.user);
+      const filter = storeIds ? { storeId: { $in: storeIds } } : {};
+      const requests = await ProductApprovalRequest.find(filter).sort({ createdAt: -1 }).lean();
+      res.json({ items: requests });
+    } catch (err) { next(err); }
+  });
+
+  /* ─────────── Orders ─────────── */
+  router.get('/orders', async (req, res, next) => {
+    try {
+      const storeIds = await getVendorStores(req.user);
+      const { status, page = 1, limit = 20 } = req.query;
+      const skip = (Number(page) - 1) * Math.min(Number(limit), 100);
+      const filter = { ...(storeIds ? { store: { $in: storeIds } } : {}), ...(status ? { status } : {}) };
+      const [orders, total] = await Promise.all([
+        Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(Number(limit))
+          .populate('store', 'name').populate('rider', 'name').populate('riderAssignment', 'state').lean(),
+        Order.countDocuments(filter),
+      ]);
+      res.json({ items: orders, total, page: Number(page) });
+    } catch (err) { next(err); }
+  });
+
+  router.get('/orders/:id', async (req, res, next) => {
+    try {
+      const order = await Order.findById(req.params.id).populate('store', 'name')
+        .populate('rider', 'name').populate('riderAssignment', 'state').lean();
+      if (!order) throw new ApiError(404, 'NOT_FOUND', 'Order not found.');
+      const storeIds = await getVendorStores(req.user);
+      if (storeIds && !storeIds.includes(String(order.store?._id || order.store))) throw new ApiError(403, 'FORBIDDEN', 'Not your store.');
+      res.json(order);
+    } catch (err) { next(err); }
+  });
+
+  const orderTransitions = { accept: 'confirmed', reject: 'cancelled', preparing: 'preparing', ready: 'ready_for_pickup' };
+  router.get('/orders/:id/pickup-code', async (req, res) => {
+    res.set('Cache-Control', 'no-store').json(await viewHandoverCode(req.params.id, req.user, 'pickupCode'));
+  });
+  for (const [action, toStatus] of Object.entries(orderTransitions)) {
+    router.post('/orders/:id/' + action, async (req, res, next) => {
+      try {
+        const order = await transitionOrder({
+          orderId: req.params.id, nextStatus: toStatus, actorUser: req.user, io: getIo(),
+          note: typeof req.body?.reason === 'string' ? req.body.reason.slice(0, 400) : '',
+        });
+        res.json({ ok: true, status: order.status });
+      } catch (err) { next(err); }
+    });
+  }
+
+  /* ─────────── Store settings ─────────── */
+  router.get('/store/:storeId', async (req, res, next) => {
+    try {
+      assertVendorScope(req.user, req.params.storeId);
+      const store = await Store.findById(req.params.storeId).populate('village', 'name district').lean();
+      if (!store) throw new ApiError(404, 'NOT_FOUND', 'Store not found.');
+      res.json(store);
+    } catch (err) { next(err); }
+  });
+
+  router.patch('/store/:storeId', async (req, res, next) => {
+    try {
+      assertVendorScope(req.user, req.params.storeId);
+      const { name, description, hours, deliveryPolicy, active, temporaryClosure } = req.body;
+      // Vendors cannot change location or radiusMetres
+      const updates = {};
+      if (name !== undefined) updates.name = name;
+      if (hours !== undefined) updates.hours = hours;
+      if (deliveryPolicy !== undefined) updates.deliveryPolicy = deliveryPolicy;
+      if (active !== undefined) updates.active = active;
+      const store = await Store.findByIdAndUpdate(req.params.storeId, { $set: updates }, { new: true });
+      if (!store) throw new ApiError(404, 'NOT_FOUND', 'Store not found.');
+      res.json({ ok: true, store });
+    } catch (err) { next(err); }
+  });
+
+  router.get('/stores', async (req, res, next) => {
+    try {
+      const storeIds = await getVendorStores(req.user);
+      if (!storeIds) {
+        const all = await Store.find({}).populate('village', 'name').lean();
+        return res.json({ items: all });
+      }
+      const stores = await Store.find({ _id: { $in: storeIds } }).populate('village', 'name').lean();
+      res.json({ items: stores });
+    } catch (err) { next(err); }
+  });
+
+  /* ─────────── Earnings & Settlements ─────────── */
+  router.get('/earnings', async (req, res, next) => {
+    try {
+      const storeIds = await getVendorStores(req.user);
+      const { from, to } = req.query;
+      const dateFilter = {};
+      if (from) dateFilter.$gte = new Date(from);
+      if (to) dateFilter.$lte = new Date(to);
+      const orderFilter = { ...(storeIds ? { store: { $in: storeIds } } : {}), status: 'delivered', ...(Object.keys(dateFilter).length ? { deliveredAt: dateFilter } : {}) };
+      const orders = await Order.find(orderFilter).lean();
+      const gross = orders.reduce((s, o) => s + (o.pricing?.subtotalPaise || 0), 0);
+      const delivery = orders.reduce((s, o) => s + (o.pricing?.deliveryPaise || 0), 0);
+      const discount = orders.reduce((s, o) => s + (o.pricing?.discountPaise || 0), 0);
+      const commission = Math.round(gross * 0.10);
+      res.json({ grossSalesPaise: gross, deliveryPaise: delivery, discountPaise: discount, platformCommissionPaise: commission, netEarningsPaise: gross - commission, orderCount: orders.length });
+    } catch (err) { next(err); }
+  });
+
+  router.get('/settlements', async (req, res, next) => {
+    try {
+      const storeIds = await getVendorStores(req.user);
+      const filter = storeIds ? { store: { $in: storeIds } } : {};
+      const items = await Settlement.find(filter).sort({ createdAt: -1 }).lean();
+      res.json({ items });
+    } catch (err) { next(err); }
+  });
+
+  /* ─────────── Notifications ─────────── */
+  router.get('/notifications', async (req, res, next) => {
+    try {
+      const items = await Notification.find({ user: req.user.id }).sort({ createdAt: -1 }).limit(50).lean();
+      res.json({ items });
+    } catch (err) { next(err); }
+  });
+
+  /* ─────────── Profile ─────────── */
+  router.get('/profile', async (req, res, next) => {
+    try {
+      const user = await User.findById(req.user.id).lean();
+      if (!user) throw new ApiError(404, 'NOT_FOUND', 'User not found.');
+      let vendor = null;
+      if (user.vendorId) vendor = await Vendor.findById(user.vendorId).lean();
+      res.json({ user: { id: user._id, name: user.name, email: user.email, phone: user.phone, role: user.role, storeIds: user.storeIds }, vendor });
+    } catch (err) { next(err); }
+  });
+
+  return router;
+}
