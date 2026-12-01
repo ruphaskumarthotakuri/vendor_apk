@@ -1,9 +1,9 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { io, Socket } from 'socket.io-client';
+import { HOSTED_API_BASE } from '../../config/api';
 
-const DEFAULT_API_BASE = process.env.EXPO_PUBLIC_API_URL
-  || (Platform.OS === 'web' ? 'http://localhost:4000/api/v1' : 'http://10.0.2.2:4000/api/v1');
+const DEFAULT_API_BASE = (process.env.EXPO_PUBLIC_API_URL || HOSTED_API_BASE).replace(/\/+$/, '');
 const TOKEN_KEY = 'gb_customer_token';
 const BASE_URL_KEY = 'gb_api_base';
 

@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
+import { HOSTED_API_BASE } from '../../config/api';
 
-export const base = (process.env.EXPO_PUBLIC_RIDER_API_URL || 'http://10.0.2.2:4000/api/v1').replace(/\/$/, '');
+export const base = (process.env.EXPO_PUBLIC_RIDER_API_URL || HOSTED_API_BASE).replace(/\/+$/, '');
 export const origin = base.replace(/\/api\/v1$/, '');
 const sessionKey = 'gb_rider_session';
 export const cacheKey = 'gb_rider_active_delivery';

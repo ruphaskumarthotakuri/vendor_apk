@@ -1,6 +1,7 @@
 import { io, Socket } from 'socket.io-client';
+import { HOSTED_API_BASE } from '../../config/api';
 
-export const API_BASE = (import.meta.env.VITE_API_BASE || '/api/v1').replace(/\/+$/, '');
+export const API_BASE = (import.meta.env.VITE_API_BASE || (import.meta.env.DEV ? '/api/v1' : HOSTED_API_BASE)).replace(/\/+$/, '');
 const API_ORIGIN = new URL(API_BASE, window.location.origin).origin;
 
 export function productImageUrl(url: string): string {

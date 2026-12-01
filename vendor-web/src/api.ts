@@ -1,8 +1,9 @@
 import { io } from 'socket.io-client';
+import { HOSTED_API_BASE } from '../../config/api';
 
 /** API client for vendor-web */
 
-const BASE = (import.meta.env.VITE_API_BASE || '/api/v1').replace(/\/+$/, '');
+const BASE = (import.meta.env.VITE_API_BASE || (import.meta.env.DEV ? '/api/v1' : HOSTED_API_BASE)).replace(/\/+$/, '');
 const SOCKET_ORIGIN = import.meta.env.VITE_SOCKET_ORIGIN || new URL(BASE, window.location.origin).origin;
 
 function getToken(): string | null {

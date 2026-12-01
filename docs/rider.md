@@ -12,7 +12,7 @@ The rider application uses the existing backend and MongoDB replica set. Rider a
 
 ## Build and install an Android APK
 
-Use a reachable HTTPS API address for field testing. For local emulator testing, the app expects the API at `http://10.0.2.2:4000/api/v1`. Enable cleartext only for that local build.
+The app defaults to `https://vendor-apk-backend.vercel.app/api/v1`. For local emulator testing, override it with `http://10.0.2.2:4000/api/v1`. Enable cleartext only for that local build.
 
 ```powershell
 $env:EXPO_PUBLIC_RIDER_API_URL = 'http://10.0.2.2:4000/api/v1'

@@ -10,6 +10,7 @@ Modular monolith backend, React + Vite + TypeScript admin operations console, an
 - `vendor-web/` — Vendor portal for preparation, pickup, and stock.
 - `rider-app/` — React Native + Expo SDK 58 + TypeScript Android delivery partner app.
 - `ui/` — Shared styles and theme tokens.
+- `config/api.ts` — Shared hosted API URL.
 
 ## Deploy the websites on Vercel
 
@@ -20,10 +21,10 @@ Import the same GitHub repository into one Vercel project per website. Each webs
 | Vendor portal | `vendor-web` | Vite | `dist` |
 | Admin console | `admin-web` | Vite | `dist` |
 
-1. In each project, enable **Include source files outside of the Root Directory in the Build Step**. Both sites import styles from `ui/`, and the admin console uses the repository's npm workspace and root lockfile. Keep the default install command.
-2. Run `npm run start -w backend` and `npm run worker -w backend` on a Node.js host with a MongoDB replica set. The API needs a public HTTPS URL. Set `NODE_ENV=production` and configure the backend environment as shown in [backend/.env.example](backend/.env.example).
-3. In each Vercel project, set `VITE_API_BASE` to the public API URL ending in `/api/v1`, for example `https://api.example.com/api/v1`. Socket.IO uses the same host by default. Set `VITE_SOCKET_ORIGIN` only if Socket.IO is hosted at a different origin.
-4. Set `ADMIN_ORIGIN` and `VENDOR_ORIGIN` on the backend to the corresponding website origins, for example `https://admin.example.com` and `https://vendor.example.com`. Restart the backend after changing its environment. Use those configured domains to test sign-in. To connect a Vercel preview to the API, configure its origin on a backend for that environment.
+1. In each project, enable **Include source files outside of the Root Directory in the Build Step**. Both sites import from `ui/` and `config/`, and the admin console uses the repository's npm workspace and root lockfile. Keep the default install command.
+2. Both production websites use `https://vendor-apk-backend.vercel.app/api/v1` by default. If `VITE_API_BASE` is already set in a build environment, it overrides the default. Socket.IO uses the API host by default. Set `VITE_SOCKET_ORIGIN` only if Socket.IO runs on another host.
+3. Set `ADMIN_ORIGIN` and `VENDOR_ORIGIN` on the backend to the corresponding website origins, for example `https://admin.example.com` and `https://vendor.example.com`. Redeploy the backend after changing its environment. To connect a Vercel preview to the API, configure its origin on a backend for that environment.
+4. The API requires a MongoDB replica set and production secrets from [backend/.env.example](backend/.env.example). Check `/api/v1/health` on the API host before testing sign-in. Run the background worker where it can keep running with access to the same database.
 
 ## Environment Setup
 
@@ -64,7 +65,7 @@ Customers create an account in the Android app using their email and password. E
   npm run build:admin
   ```
 - **Customer Android App**:
-  - Default API target: `http://10.0.2.2:4000/api/v1` (Android Emulator) or override via `EXPO_PUBLIC_API_URL` / in-app **Account → Backend API URL**.
+  - The default API target is `https://vendor-apk-backend.vercel.app/api/v1`. Use `EXPO_PUBLIC_API_URL` or **Account → Backend API URL** to override it. For a local backend, use `http://10.0.2.2:4000/api/v1` on the Android emulator or `http://localhost:4000/api/v1` in a browser preview.
   - Build standalone APK locally (requires network access to `services.gradle.org` & Maven Central / Google Maven):
     ```bash
     cd customer-app
