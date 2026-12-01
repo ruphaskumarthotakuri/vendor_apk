@@ -114,9 +114,9 @@ export function VendorManagementPage({ section }: { section: 'vendor-approvals' 
               {registrations.map(r => (
                 <tr key={r._id}>
                   <td><strong>{r.shopName}</strong><div className="muted">{r.shopCategory}</div></td>
-                  <td>{r.ownerName}</td>
+                  <td>{r.ownerName}<div className="muted">{r.email || 'Email needed'}</div></td>
                   <td>{r.phone}</td>
-                  <td>{r.villageName}</td>
+                  <td>{r.villageName}{r.pinCode ? ` · ${r.pinCode}` : ''}<div className="muted">{r.shopAddress}</div></td>
                   <td><span className={statusBadgeClass(r.status === 'approved' ? 'paid' : r.status === 'rejected' ? 'failed' : 'pending')}>{r.status}</span></td>
                   <td>
                     {r.status === 'pending' && (

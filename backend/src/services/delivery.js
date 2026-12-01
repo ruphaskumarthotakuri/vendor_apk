@@ -15,7 +15,7 @@ export function fail(status, code, message) {
 }
 
 export function scopedPickup(user, store) {
-  return user.role === 'admin' || (['vendor', 'store_manager'].includes(user.role) && user.storeIds.includes(String(store)));
+  return user.role === 'admin' || (user.role === 'vendor' && user.storeIds.includes(String(store)));
 }
 
 export async function dispatchSettings() {

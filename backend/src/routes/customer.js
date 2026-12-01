@@ -584,7 +584,7 @@ export function createCustomerRouter({ getIo }) {
   // Support & Notifications
   router.get('/support', async (req, res, next) => {
     try {
-      const tickets = await SupportTicket.find({ customer: req.user.id }).sort({ createdAt: -1 }).lean();
+      const tickets = await SupportTicket.find({ customer: req.user.id }).select('order subject message status createdAt updatedAt resolvedAt').sort({ createdAt: -1 }).lean();
       res.json({ tickets });
     } catch (err) {
       next(err);
@@ -597,6 +597,9 @@ export function createCustomerRouter({ getIo }) {
     message: z.string().min(5).max(1000),
   })), async (req, res, next) => {
     try {
+      if (req.body.orderId && !await Order.exists({ _id: req.body.orderId, customer: req.user.id })) {
+        throw new ApiError(400, 'ORDER_MISMATCH', 'Choose one of your own orders.');
+      }
       const ticket = await SupportTicket.create({
         customer: req.user.id,
         order: req.body.orderId || null,

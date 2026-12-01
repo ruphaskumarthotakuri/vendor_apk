@@ -15,6 +15,7 @@ import {
   Address,
   Cart,
   Coupon,
+  CoverageRequest,
   Inventory,
   Notification,
   Order,
@@ -23,6 +24,7 @@ import {
   Refund,
   Rider,
   Store,
+  SupportTicket,
   User,
   Vendor,
   Village,
@@ -97,7 +99,7 @@ test.after(async () => {
   }
 });
 
-test('End-to-end flows: auth, store scope, serviceability, concurrent checkout, idempotency, COD and rider lifecycle', async () => {
+test('End-to-end flows: admin access, serviceability, concurrent checkout, idempotency, COD and rider lifecycle', async () => {
   // 1. Seed admin and login
   await User.create({
     role: 'admin',
@@ -163,20 +165,15 @@ test('End-to-end flows: auth, store scope, serviceability, concurrent checkout, 
   assert.equal(otherStoreRes.status, 201);
   const otherStoreId = otherStoreRes.data.store._id;
 
-  // Store-scoped manager cannot access otherStoreId
-  const manager = await User.create({
-    role: 'store_manager',
-    name: 'Manager 1',
-    email: 'mgr1@village.test',
-    passwordHash: hashPassword('MgrPass123!'),
-    storeIds: [storeId],
-  });
-  assert.ok(manager._id);
-  const mgrLogin = await api('/auth/admin/login', {
-    method: 'POST',
-    body: { email: 'mgr1@village.test', password: 'MgrPass123!' },
-  });
-  const mgrToken = mgrLogin.data.token;
+  // The separate staff role is retired. Previously persisted accounts cannot authenticate.
+  const legacyId = new mongoose.Types.ObjectId();
+  await User.collection.insertOne({ _id: legacyId, role: 'store_manager', active: true,
+    email: 'retired-manager@example.test', passwordHash: hashPassword('OnlyForThisTest123'), storeIds: [new mongoose.Types.ObjectId(storeId)] });
+  const retired = await api('/auth/admin/login', { method: 'POST', body: { email: 'retired-manager@example.test', password: 'OnlyForThisTest123' } });
+  assert.equal(retired.status, 401);
+  const retiredToken = signJwt({ sub: legacyId.toString(), role: 'store_manager' });
+  assert.equal((await api('/admin/orders', { token: retiredToken })).status, 401);
+  assert.equal((await api('/admin/staff', { token: adminToken })).status, 404);
 
   const prodRes = await api('/admin/products', {
     method: 'POST',
@@ -186,16 +183,9 @@ test('End-to-end flows: auth, store scope, serviceability, concurrent checkout, 
   assert.equal(prodRes.status, 201);
   const productId = prodRes.data.product._id;
 
-  const deniedInv = await api(`/admin/stores/${otherStoreId}/inventory/${productId}`, {
-    method: 'PUT',
-    token: mgrToken,
-    body: { availableQty: 10 },
-  });
-  assert.equal(deniedInv.status, 403);
-
   const invRes = await api(`/admin/stores/${storeId}/inventory/${productId}`, {
     method: 'PUT',
-    token: mgrToken,
+    token: adminToken,
     body: { availableQty: 3 },
   });
   assert.equal(invRes.status, 200);
@@ -365,14 +355,14 @@ test('End-to-end flows: auth, store scope, serviceability, concurrent checkout, 
   for (const status of ['confirmed', 'preparing', 'ready_for_pickup']) {
     const tr = await api(`/admin/orders/${order1Id}/transition`, {
       method: 'POST',
-      token: mgrToken,
+      token: adminToken,
       body: { status },
     });
     assert.equal(tr.status, 200);
   }
   const assignRes = await api(`/admin/orders/${order1Id}/assign-rider`, {
     method: 'POST',
-    token: mgrToken,
+    token: adminToken,
     body: { riderId },
   });
   assert.equal(assignRes.status, 200);
@@ -381,7 +371,7 @@ test('End-to-end flows: auth, store scope, serviceability, concurrent checkout, 
   for (const status of ['picked_up', 'out_for_delivery', 'delivered']) {
     const tr = await api(`/admin/orders/${order1Id}/transition`, {
       method: 'POST',
-      token: mgrToken,
+      token: adminToken,
       body: { status },
     });
     assert.equal(tr.status, 200);
@@ -389,7 +379,7 @@ test('End-to-end flows: auth, store scope, serviceability, concurrent checkout, 
 
   const collectRes = await api(`/admin/orders/${order1Id}/collect-payment`, {
     method: 'POST',
-    token: mgrToken,
+    token: adminToken,
     body: { receiptRef: 'CASH-001' },
   });
   assert.equal(collectRes.status, 200);
@@ -427,7 +417,7 @@ test('End-to-end flows: auth, store scope, serviceability, concurrent checkout, 
   assert.equal(defaultOrder.data.payment.provider, 'cod');
 
   const onlineRefund = await api(`/admin/orders/${defaultOrder.data.order._id}/refund`, {
-    method: 'POST', token: mgrToken, body: {},
+    method: 'POST', token: adminToken, body: {},
   });
   assert.equal(onlineRefund.status, 404);
 
@@ -722,4 +712,66 @@ test('Vendor onboarding, stock validation, dated orders, and COD statements', as
   const history = await shop('/settlements');
   assert.equal(history.data.items[0].status, 'paid');
   assert.equal(history.data.items[0].statementOrders.length, 2);
+});
+
+test('Admin maps registration data, previews imports and tracks support and COD activity', async () => {
+  const admin = await User.create({ email: 'admin-ops@example.test', role: 'admin' });
+  const customer = await User.create({ email: 'customer-ops@example.test', role: 'customer' });
+  const token = signJwt({ sub: admin.id, role: 'admin' });
+  const customerToken = signJwt({ sub: customer.id, role: 'customer' });
+  const operations = (path, method = 'GET', body) => api(`/admin${path}`, { method, body, token });
+  const coordinates = [77.25, 18.2];
+  const village = await Village.create({ name: 'Admin entry village', center: { type: 'Point', coordinates }, pinCode: '500001' });
+  const application = await operations('/vendor-registrations', 'POST', { ownerName: 'Admin test vendor', phone: '9876501235',
+    email: 'new-admin-vendor@example.test', password: 'OnlyTestingVendor889!', shopName: 'Shop from Admin',
+    shopAddress: 'Road and landmark', villageId: village.id, coordinates, pinCode: '500001' });
+  assert.equal(application.status, 201, JSON.stringify(application.data));
+  const approved = await operations(`/vendor-registrations/${application.data.registrationId}/approve`, 'POST', {});
+  assert.equal(approved.status, 200, JSON.stringify(approved.data));
+  const store = approved.data.storeId;
+
+  const header = 'sku,name,mrpPaise,pricePaise';
+  const invalidCsv = `${header}\nADMIN-INVALID,Invalid,100,200`;
+  const invalidPreview = await operations('/products/import/preview', 'POST', { csv: invalidCsv });
+  assert.ok(invalidPreview.data.rows[0].errors.length);
+  assert.equal((await operations('/products/import', 'POST', { csv: invalidCsv, confirmHash: invalidPreview.data.hash })).status, 400);
+  const csv = `${header}\nADMIN-PREVIEW,"Tea, large",200,150`;
+  const preview = await operations('/products/import/preview', 'POST', { csv });
+  assert.equal(preview.data.rows[0].name, 'Tea, large');
+  assert.equal((await Product.exists({ sku: 'ADMIN-PREVIEW' })), null);
+  assert.equal((await operations('/products/import', 'POST', { csv: csv.replace('150', '140'), confirmHash: preview.data.hash })).status, 409);
+  const imported = await operations('/products/import', 'POST', { csv, confirmHash: preview.data.hash });
+  assert.equal(imported.status, 200, JSON.stringify(imported.data));
+  assert.equal((await Product.findOne({ sku: 'ADMIN-PREVIEW' })).pricePaise, 150);
+
+  const madeAt = new Date('2026-02-12T08:00:00Z');
+  const order = await Order.create({ orderNumber: 'ADMIN-ORDER-SEARCH', customer: customer.id, store, village: village.id,
+    idempotencyKey: 'admin-search', requestHash: 'admin-search', status: 'placed', paymentMethod: 'cod', paymentStatus: 'paid',
+    createdAt: madeAt, timeline: [{ status: 'placed', at: madeAt }], items: [],
+    pricing: { subtotalPaise: 1000, mrpPaise: 1000, discountPaise: 0, deliveryPaise: 50, totalPaise: 1050 },
+    codCollection: { collectedAt: madeAt, amountPaise: 1050, receiptRef: 'ADMIN-COD-TEST' } });
+  const orders = await operations(`/orders?q=ORDER-SEARCH&storeId=${store}&from=2026-02-12&to=2026-02-12&alert=accept&page=1&limit=25`);
+  assert.equal(orders.status, 200, JSON.stringify(orders.data));
+  assert.equal(orders.data.total, 1);
+  assert.deepEqual(orders.data.orders[0].dispatchAlerts, ['accept']);
+  assert.equal((await operations('/orders?page=0')).status, 400);
+  const report = await operations('/reports/cod?from=2026-02-12&to=2026-02-12');
+  assert.equal(report.data.totals.cashCollectedPaise, 1050);
+  assert.ok(report.data.orders.some(row => row.orderNumber === order.orderNumber));
+
+  const ticket = await SupportTicket.create({ customer: customer.id, subject: 'Parcel', message: 'Please check the order.' });
+  const updatePath = `/support/${ticket.id}`;
+  assert.equal((await operations(updatePath, 'PATCH', { orderNumber: 'MISSING' })).status, 400);
+  assert.equal((await operations(updatePath, 'PATCH', { status: 'resolved', assignedAdmin: admin.id, orderNumber: order.orderNumber, note: 'Internal investigation' })).status, 200);
+  assert.equal((await operations('/support?status=resolved')).data.tickets.find(row => row._id === ticket.id).order.orderNumber, order.orderNumber);
+  const customerTickets = await api('/customer/support', { token: customerToken });
+  assert.equal(customerTickets.data.tickets[0].internalNotes, undefined);
+  assert.equal((await operations(updatePath, 'PATCH', { status: 'open' })).status, 200);
+  assert.equal((await SupportTicket.findById(ticket.id)).resolvedAt, undefined);
+
+  const coverage = await CoverageRequest.create({ villageName: 'Coverage check', location: { type: 'Point', coordinates } });
+  assert.equal((await operations(`/coverage-requests/${coverage.id}`, 'PATCH', { status: 'resolved', adminNote: 'Planned store covers this request' })).status, 200);
+  assert.ok((await operations('/coverage-requests?status=resolved')).data.requests.some(row => row._id === coverage.id));
+  const audit = await operations('/audit?q=product.import');
+  assert.equal(audit.data.events[0].actor.email, admin.email);
 });

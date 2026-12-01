@@ -68,7 +68,7 @@ export function extractToken(req) {
 export async function activeTokenUser(claims) {
   if (!claims?.sub) return null;
   const user = await User.findById(claims.sub).lean();
-  if (!user?.active) return null;
+  if (!user?.active || !['admin', 'vendor', 'rider', 'customer'].includes(user.role)) return null;
   if (user.role === 'vendor' && claims.pv !== (user.vendorPasswordVersion ?? 0)) return null;
   if (user.role === 'rider' && (!claims.sid || !await RiderSession.exists({
     _id: claims.sid, user: user._id, expiresAt: { $gt: new Date() },
@@ -111,10 +111,9 @@ export function requireRole(...roles) {
   };
 }
 
-export function assertStoreScope(user, storeId) {
+export function assertAdmin(user) {
   if (user.role === 'admin') return;
-  if (user.role === 'store_manager' && user.storeIds.includes(String(storeId))) return;
-  throw new ApiError(403, 'STORE_SCOPE_DENIED', 'You do not have access to this store.');
+  throw new ApiError(403, 'FORBIDDEN', 'Admin access is required.');
 }
 
 export function assertVendorScope(user, storeId) {

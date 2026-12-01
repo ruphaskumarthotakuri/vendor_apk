@@ -1,14 +1,15 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { api, formatDateTime, formatPaise, statusBadgeClass } from '../api';
+import { SupportWorkspace } from './SupportWorkspace';
+import { CodReport } from './AdminReports';
 
 export function GrowthOpsPages({
   section,
 }: {
-  section: 'riders' | 'coupons' | 'promotions' | 'customers' | 'support' | 'permissions' | 'reports' | 'settings';
+  section: 'riders' | 'coupons' | 'promotions' | 'customers' | 'support' | 'reports' | 'settings';
 }) {
   const [data, setData] = useState<any>({});
   const [villages, setVillages] = useState<any[]>([]);
-  const [stores, setStores] = useState<any[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -22,12 +23,6 @@ export function GrowthOpsPages({
   const [pTitle, setPTitle] = useState('');
   const [pSub, setPSub] = useState('');
   const [pCode, setPCode] = useState('');
-
-  const [stName, setStName] = useState('');
-  const [stEmail, setStEmail] = useState('');
-  const [stPass, setStPass] = useState('');
-  const [stRole, setStRole] = useState<'store_manager' | 'admin'>('store_manager');
-  const [stStoreId, setStStoreId] = useState('');
 
   const [settingsForm, setSettingsForm] = useState<any>(null);
 
@@ -44,13 +39,6 @@ export function GrowthOpsPages({
         setData(await api('/admin/promotions'));
       } else if (section === 'customers') {
         setData(await api('/admin/customers'));
-      } else if (section === 'support') {
-        const [t, c] = await Promise.all([api('/admin/support'), api('/admin/coverage-requests')]);
-        setData({ tickets: t.tickets, coverage: c.requests });
-      } else if (section === 'permissions') {
-        const [st, s] = await Promise.all([api('/admin/staff'), api('/admin/stores')]);
-        setData({ staff: st.staff }); setStores(s.stores);
-        if (!stStoreId && s.stores.length) setStStoreId(s.stores[0]._id);
       } else if (section === 'reports') {
         setData(await api('/admin/reports'));
       } else if (section === 'settings') {
@@ -91,17 +79,6 @@ export function GrowthOpsPages({
     try {
       await api('/admin/promotions', { method: 'POST', body: JSON.stringify({ title: pTitle, subtitle: pSub, couponCode: pCode }) });
       setPTitle(''); setPSub(''); setPCode(''); setNotice('Promotion created.'); await load();
-    } catch (err: any) { setError(err.message); }
-  }
-
-  async function createStaff(e: FormEvent) {
-    e.preventDefault(); setError(''); setNotice('');
-    try {
-      await api('/admin/staff', {
-        method: 'POST',
-        body: JSON.stringify({ name: stName, email: stEmail, password: stPass, role: stRole, storeIds: stRole === 'store_manager' && stStoreId ? [stStoreId] : [] }),
-      });
-      setStName(''); setStEmail(''); setStPass(''); setNotice('Staff user created.'); await load();
     } catch (err: any) { setError(err.message); }
   }
 
@@ -192,76 +169,9 @@ export function GrowthOpsPages({
         </div>
       )}
 
-      {section === 'support' && (
-        <>
-          <div className="card table-wrap">
-            <strong style={{ display: 'block', marginBottom: 8 }}>Support Tickets</strong>
-            <table>
-              <thead><tr><th>Customer</th><th>Subject</th><th>Status</th><th>Action</th></tr></thead>
-              <tbody>
-                {(data.tickets || []).map((t: any) => (
-                  <tr key={t._id}>
-                    <td>{t.customer?.email || t.customer?.phone || '—'}</td>
-                    <td><strong>{t.subject}</strong><div style={{ fontSize: 12, color: 'var(--muted)' }}>{t.message}</div></td>
-                    <td><span className={statusBadgeClass(t.status)}>{t.status}</span></td>
-                    <td>
-                      {t.status !== 'resolved' && (
-                        <button className="btn btn-secondary" onClick={async () => { await api(`/admin/support/${t._id}`, { method: 'PATCH', body: JSON.stringify({ status: 'resolved' }) }); await load(); }}>
-                          Resolve
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="card table-wrap">
-            <strong style={{ display: 'block', marginBottom: 8 }}>Outside-Coverage Requests</strong>
-            <table>
-              <thead><tr><th>Village</th><th>Phone</th><th>Landmark</th><th>Coordinates</th></tr></thead>
-              <tbody>
-                {(data.coverage || []).map((r: any) => (
-                  <tr key={r._id}><td><strong>{r.villageName}</strong></td><td>{r.phone || '—'}</td><td>{r.landmark || '—'}</td><td>{r.location?.coordinates?.join(', ')}</td></tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
+      {section === 'support' && <SupportWorkspace />}
 
-      {section === 'permissions' && (
-        <>
-          <form className="card form-grid" onSubmit={createStaff}>
-            <div className="field"><label>Name</label><input className="input" required value={stName} onChange={e => setStName(e.target.value)} /></div>
-            <div className="field"><label>Email</label><input className="input" type="email" required value={stEmail} onChange={e => setStEmail(e.target.value)} /></div>
-            <div className="field"><label>Password</label><input className="input" type="password" required value={stPass} onChange={e => setStPass(e.target.value)} /></div>
-            <div className="field">
-              <label>Role</label>
-              <select className="select" value={stRole} onChange={e => setStRole(e.target.value as any)}>
-                <option value="store_manager">Store Manager</option>
-                <option value="admin">Admin</option>
-              </select>
-            </div>
-            {stRole === 'store_manager' && (
-              <div className="field">
-                <label>Scoped Store</label>
-                <select className="select" value={stStoreId} onChange={e => setStStoreId(e.target.value)}>
-                  {stores.map(s => <option key={s._id} value={s._id}>{s.name}</option>)}
-                </select>
-              </div>
-            )}
-            <div className="field" style={{ justifyContent: 'end' }}><button className="btn btn-primary">Add Staff</button></div>
-          </form>
-          <div className="card table-wrap">
-            <table>
-              <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Scoped Stores</th></tr></thead>
-              <tbody>{(data.staff || []).map((s: any) => <tr key={s._id}><td><strong>{s.name}</strong></td><td>{s.email}</td><td>{s.role}</td><td>{s.storeIds?.length || 'All'}</td></tr>)}</tbody>
-            </table>
-          </div>
-        </>
-      )}
-
+      {section === 'reports' && <CodReport />}
       {section === 'reports' && (
         <div className="split-layout">
           <div className="card table-wrap">

@@ -45,23 +45,7 @@ export function createVendorRouter({ getIo = () => null } = {}) {
     res.json({ village: near });
   });
 
-  router.post('/register', validate(registration), async (req, res, next) => {
-    try {
-      const { villageId, password, ...input } = req.body;
-      const village = await Village.findOne({ _id: villageId, active: true }).lean();
-      if (!village) throw new ApiError(400, 'VILLAGE_NOT_FOUND', 'Select an active village.');
-      if (input.coordinates && distanceMetres(input.coordinates, village.center.coordinates) > MAX_RADIUS) {
-        throw new ApiError(400, 'VILLAGE_MISMATCH', 'The detected location is outside the selected village area.');
-      }
-      const identity = { $or: [{ phone: { $in: riderPhoneAliases(input.phone) } }, { email: input.email }] };
-      if (await VendorRegistration.exists(identity) || await User.exists(identity)) {
-        throw new ApiError(409, 'DUPLICATE_RESOURCE', 'This email or mobile number is already in use.');
-      }
-      const reg = await VendorRegistration.create({ ...input, village: village._id, villageName: village.name,
-        pinCode: input.pinCode || village.pinCode, identityPhone: input.phone, identityEmail: input.email, passwordHash: hashPassword(password) });
-      res.status(201).json({ ok: true, registrationId: reg._id, status: reg.status });
-    } catch (err) { next(err); }
-  });
+  router.post('/register', validate(registration), registerVendor);
 
   /* ─────────── PUBLIC: Check registration status ─────────── */
   router.get('/registration-status/:phone', async (req, res, next) => {
@@ -341,4 +325,22 @@ async function writeStock(req, updates) {
     }
     return rows;
   });
+}
+
+export async function registerVendor(req, res, next) {
+  try {
+    const { villageId, password, ...input } = req.body;
+    const village = await Village.findOne({ _id: villageId, active: true }).lean();
+    if (!village) throw new ApiError(400, 'VILLAGE_NOT_FOUND', 'Select an active village.');
+    if (input.coordinates && distanceMetres(input.coordinates, village.center.coordinates) > MAX_RADIUS) {
+      throw new ApiError(400, 'VILLAGE_MISMATCH', 'The detected location is outside the selected village area.');
+    }
+    const identity = { $or: [{ phone: { $in: riderPhoneAliases(input.phone) } }, { email: input.email }] };
+    if (await VendorRegistration.exists(identity) || await User.exists(identity)) {
+      throw new ApiError(409, 'DUPLICATE_RESOURCE', 'This email or mobile number is already in use.');
+    }
+    const reg = await VendorRegistration.create({ ...input, village: village._id, villageName: village.name,
+      pinCode: input.pinCode || village.pinCode, identityPhone: input.phone, identityEmail: input.email, passwordHash: hashPassword(password) });
+    res.status(201).json({ ok: true, registrationId: reg._id, status: reg.status });
+  } catch (err) { next(err); }
 }

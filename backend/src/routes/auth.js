@@ -56,7 +56,7 @@ function login(...roles) {
 
 router.post('/admin/login', validate(loginSchema.extend({
   email: z.union([loginSchema.shape.email, z.literal('admin')]),
-})), login('admin', 'store_manager'));
+})), login('admin'));
 router.post('/vendor/login', validate(loginSchema), login('vendor', 'admin'));
 router.post('/vendor/reset-password', validate(z.object({
   token: z.string().regex(/^[a-f\d]{64}$/), password: vendorPassword,

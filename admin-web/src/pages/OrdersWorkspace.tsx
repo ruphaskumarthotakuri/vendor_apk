@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, formatDateTime, formatPaise, statusBadgeClass } from '../api';
 
 interface OrdersProps {
@@ -14,6 +14,7 @@ const NEXT_STEP: Record<string, { label: string; status: string } | undefined> =
   picked_up: { label: 'Out for Delivery', status: 'out_for_delivery' },
   out_for_delivery: { label: 'Mark Delivered', status: 'delivered' },
 };
+const alertNames: Record<string, string> = { accept: 'Waiting for acceptance', assign: 'Rider assignment overdue', pickup: 'Pickup overdue' };
 
 export function OrdersWorkspace({ mode, refreshTick }: OrdersProps) {
   const [metrics, setMetrics] = useState<any>(null);
@@ -21,52 +22,65 @@ export function OrdersWorkspace({ mode, refreshTick }: OrdersProps) {
   const [riders, setRiders] = useState<any[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [storeId, setStoreId] = useState('');
+  const [stores, setStores] = useState<{ _id: string; name: string }[]>([]);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [alert, setAlert] = useState('');
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [overdue, setOverdue] = useState(0);
   const [selectedRider, setSelectedRider] = useState('');
   const [receiptRef, setReceiptRef] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const loadVersion = useRef(0);
 
   async function loadData() {
+    const version = ++loadVersion.current;
     setLoading(true);
     setError('');
     try {
-      const [dashRes, ordersRes, ridersRes] = await Promise.all([
+      const params = new URLSearchParams({ page: String(page), limit: '25' });
+      for (const [key, value] of Object.entries({ q: query, status: statusFilter === 'all' ? '' : statusFilter, storeId, from, to, alert })) {
+        if (value) params.set(key, value);
+      }
+      const [dashRes, ordersRes, ridersRes, storeRes] = await Promise.all([
         api<{ metrics: any }>('/admin/dashboard'),
-        api<{ orders: any[] }>('/admin/orders'),
+        api<{ orders: any[]; total: number; overdue: number }>(`/admin/orders?${params}`),
         api<{ riders: any[] }>('/admin/riders'),
+        api<{ stores: { _id: string; name: string }[] }>('/admin/stores'),
       ]);
+      if (version !== loadVersion.current) return;
       setMetrics(dashRes.metrics);
       setOrders(ordersRes.orders);
       setRiders(ridersRes.riders);
+      setStores(storeRes.stores);
+      setTotal(ordersRes.total);
+      setOverdue(ordersRes.overdue);
       if (!selectedId && ordersRes.orders.length) {
         setSelectedId(ordersRes.orders[0]._id);
       }
     } catch (err: any) {
-      setError(err.message);
+      if (version === loadVersion.current) setError(err.message);
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
   }
 
   useEffect(() => {
     loadData();
-  }, [refreshTick]);
+  }, [refreshTick, query, statusFilter, storeId, from, to, alert, page]);
+  useEffect(() => {
+    const timer = window.setInterval(loadData, 30000);
+    return () => window.clearInterval(timer);
+  }, [query, statusFilter, storeId, from, to, alert, page]);
 
-  const filteredOrders = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return orders.filter((o) => {
-      if (statusFilter !== 'all' && o.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        o.orderNumber?.toLowerCase().includes(q)
-        || o.addressSnapshot?.line1?.toLowerCase().includes(q)
-        || o.storeSnapshot?.name?.toLowerCase().includes(q)
-      );
-    });
-  }, [orders, search, statusFilter]);
+  const filteredOrders = orders;
 
   const selected = useMemo(
     () => orders.find(o => o._id === selectedId) || filteredOrders[0] || null,
@@ -133,23 +147,34 @@ export function OrdersWorkspace({ mode, refreshTick }: OrdersProps) {
                 {mode === 'dashboard' ? 'Live Incoming Orders Queue' : 'All Orders'}
               </strong>
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                {filteredOrders.length} orders shown • real-time Socket.IO active
+                {total} matching orders · {overdue} overdue
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <form onSubmit={event => { event.preventDefault(); setPage(1); setQuery(search.trim()); }} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <input
                 className="input"
+                aria-label="Search orders" maxLength={100}
                 placeholder="Search order #, address, store…"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
               />
-              <select className="select" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+              <button className="btn btn-secondary">Search</button>
+              <select aria-label="Order status" className="select" value={statusFilter} onChange={e => { setPage(1); setStatusFilter(e.target.value); }}>
                 <option value="all">All Statuses</option>
-                {['awaiting_payment', 'placed', 'confirmed', 'preparing', 'ready_for_pickup', 'rider_assigned', 'picked_up', 'out_for_delivery', 'delivered', 'cancelled'].map(s => (
+                {['placed', 'confirmed', 'preparing', 'ready_for_pickup', 'rider_assigned', 'picked_up', 'out_for_delivery', 'delivered', 'cancelled', 'failed_delivery'].map(s => (
                   <option key={s} value={s}>{s.replaceAll('_', ' ')}</option>
                 ))}
               </select>
-            </div>
+              <select aria-label="Store" className="select" value={storeId} onChange={e => { setPage(1); setStoreId(e.target.value); }}>
+                <option value="">All stores</option>{stores.map(store => <option key={store._id} value={store._id}>{store.name}</option>)}
+              </select>
+              <label>From <input className="input" type="date" max={to || undefined} value={from} onChange={e => { setPage(1); setFrom(e.target.value); }} /></label>
+              <label>To <input className="input" type="date" min={from || undefined} value={to} onChange={e => { setPage(1); setTo(e.target.value); }} /></label>
+              <select aria-label="Dispatch alerts" className="select" value={alert} onChange={e => { setPage(1); setAlert(e.target.value); }}>
+                <option value="">All alert states</option><option value="any">Any overdue</option>
+                {Object.entries(alertNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </form>
           </div>
 
           {loading ? (
@@ -193,6 +218,7 @@ export function OrdersWorkspace({ mode, refreshTick }: OrdersProps) {
                       </td>
                       <td>
                         <span className={statusBadgeClass(order.status)}>{order.status.replaceAll('_', ' ')}</span>
+                        {order.dispatchAlerts?.map((kind: string) => <div key={kind} className="muted">{alertNames[kind]}</div>)}
                       </td>
                     </tr>
                   ))}
@@ -200,6 +226,11 @@ export function OrdersWorkspace({ mode, refreshTick }: OrdersProps) {
               </table>
             </div>
           )}
+          {total > 25 && <div className="row gap-sm" style={{ marginTop: 12 }}>
+            <button className="btn btn-secondary btn-sm" disabled={loading || page === 1} onClick={() => setPage(page - 1)}>Previous</button>
+            <span>Page {page} of {Math.ceil(total / 25)}</span>
+            <button className="btn btn-secondary btn-sm" disabled={loading || page * 25 >= total} onClick={() => setPage(page + 1)}>Next</button>
+          </div>}
         </div>
 
         <div className="card">

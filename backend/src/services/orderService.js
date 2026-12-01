@@ -9,7 +9,7 @@ import {
   isOpen,
   priceCart,
 } from '../domain.js';
-import { assertStoreScope, assertVendorScope } from '../lib/auth.js';
+import { assertAdmin, assertVendorScope } from '../lib/auth.js';
 import { enqueueNotification } from '../lib/push.js';
 import { emitOrderEvent } from '../lib/realtime.js';
 import { DeliveryAssignment } from '../models/delivery.js';
@@ -344,7 +344,7 @@ export async function assignRider({ orderId, riderId, actorUser, io = null }) {
   const updated = await runInTransaction(async (session) => {
     const order = await Order.findById(orderId).session(session);
     if (!order) throw new ApiError(404, 'ORDER_NOT_FOUND', 'Order not found.');
-    assertStoreScope(actorUser, order.store);
+    assertAdmin(actorUser);
     if (order.riderAssignment) throw new ApiError(409, 'APP_DISPATCH_ACTIVE', 'Manage this assignment in delivery operations.');
     assertTransition(order.status, 'rider_assigned');
 
@@ -384,7 +384,7 @@ export async function transitionOrder({ orderId, nextStatus, note = '', actorUse
       if (!['confirmed', 'preparing', 'ready_for_pickup', 'cancelled'].includes(nextStatus)) {
         throw new ApiError(403, 'FORBIDDEN', 'This delivery status is managed by operations.');
       }
-    } else assertStoreScope(actorUser, order.store);
+    } else assertAdmin(actorUser);
     if (order.riderAssignment && ['rider_assigned', 'picked_up', 'out_for_delivery', 'delivered', 'failed_delivery'].includes(nextStatus)) {
       throw new ApiError(409, 'RIDER_VERIFICATION_REQUIRED', 'Use the delivery assignment workflow.');
     }
@@ -490,7 +490,7 @@ export async function collectCodPayment({ orderId, actorUser, receiptRef = '', i
   const updated = await runInTransaction(async (session) => {
     const order = await Order.findById(orderId).session(session);
     if (!order) throw new ApiError(404, 'ORDER_NOT_FOUND', 'Order not found.');
-    assertStoreScope(actorUser, order.store);
+    assertAdmin(actorUser);
     if (order.riderAssignment) throw new ApiError(409, 'RIDER_COLLECTION_REQUIRED', 'Record cash through the delivery assignment.');
     if (order.paymentMethod !== 'cod') {
       throw new ApiError(422, 'NOT_COD_ORDER', 'Only COD orders support manual payment collection.');

@@ -55,7 +55,7 @@ export function createRealtimeServer(httpServer, { prepareDb } = {}) {
         if (!order) return;
         const allowed = role === 'admin'
           || (role === 'customer' && String(order.customer) === id)
-          || (['vendor', 'store_manager'].includes(role) && storeIds.includes(String(order.store)))
+          || (role === 'vendor' && storeIds.includes(String(order.store)))
           || (role === 'rider' && socket.user.riderId && await DeliveryAssignment.exists({
             _id: order.riderAssignment, active: true, rider: socket.user.riderId, state: { $ne: 'offered' },
           }));

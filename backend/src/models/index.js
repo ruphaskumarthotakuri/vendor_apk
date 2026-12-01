@@ -16,7 +16,7 @@ const pointSchema = new Schema({
 }, { _id: false });
 
 const userSchema = new Schema({
-  role: { type: String, enum: ['admin', 'store_manager', 'rider', 'customer', 'vendor'], required: true },
+  role: { type: String, enum: ['admin', 'rider', 'customer', 'vendor'], required: true },
   vendorId: { type: Schema.Types.ObjectId, ref: 'Vendor', default: null },
   name: { type: String, trim: true, default: '' },
   email: { type: String, trim: true, lowercase: true, sparse: true, unique: true },
@@ -314,6 +314,8 @@ const supportTicketSchema = new Schema({
   status: { type: String, enum: ['open', 'in_progress', 'resolved'], default: 'open', index: true },
   adminNote: { type: String, trim: true, default: '' },
   resolvedAt: Date,
+  assignedAdmin: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  internalNotes: [{ _id: false, author: { type: Schema.Types.ObjectId, ref: 'User' }, text: String, at: Date }],
 }, { timestamps: true });
 
 const coverageRequestSchema = new Schema({
@@ -322,8 +324,19 @@ const coverageRequestSchema = new Schema({
   villageName: { type: String, required: true, trim: true },
   landmark: { type: String, trim: true, default: '' },
   location: { type: pointSchema, required: true },
-  status: { type: String, enum: ['pending', 'reviewed', 'planned'], default: 'pending' },
+  status: { type: String, enum: ['pending', 'reviewed', 'planned', 'resolved'], default: 'pending' },
+  adminNote: { type: String, trim: true, default: '' },
+  reviewedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  reviewedAt: Date,
 }, { timestamps: true });
+
+const adminAuditSchema = new Schema({
+  actor: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+  action: { type: String, required: true },
+  target: String,
+  summary: String,
+}, { timestamps: true });
+adminAuditSchema.index({ createdAt: -1, _id: -1 });
 
 const businessSettingsSchema = new Schema({
   key: { type: String, unique: true, default: 'default' },
@@ -438,6 +451,7 @@ const settlementSchema = new Schema({
 }, { timestamps: true });
 
 export const User = model('User', userSchema);
+export const AdminAudit = model('AdminAudit', adminAuditSchema);
 export const Village = model('Village', villageSchema);
 export const Vendor = model('Vendor', vendorSchema);
 export const Store = model('Store', storeSchema);

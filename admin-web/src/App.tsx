@@ -28,6 +28,7 @@ import { CatalogAndStockPage, VillagesVendorsStoresPage } from './pages/NetworkC
 import { OrdersWorkspace } from './pages/OrdersWorkspace';
 import { VendorManagementPage } from './pages/VendorManagementPage';
 import { DeliveryOperations } from './pages/DeliveryOperations';
+import { AdminAuditPage } from './pages/AdminReports';
 
 type NavKey =
   | 'dashboard'
@@ -49,8 +50,8 @@ type NavKey =
   | 'promotions'
   | 'customers'
   | 'support'
-  | 'permissions'
   | 'reports'
+  | 'audit'
   | 'settings';
 
 const NAV_GROUPS: { label: string; items: { key: NavKey; title: string; icon: any }[] }[] = [
@@ -91,8 +92,8 @@ const NAV_GROUPS: { label: string; items: { key: NavKey; title: string; icon: an
       { key: 'promotions', title: 'Promotions', icon: Megaphone },
       { key: 'customers', title: 'Customers', icon: Users },
       { key: 'support', title: 'Support', icon: Headphones },
-      { key: 'permissions', title: 'Permissions', icon: Shield },
       { key: 'reports', title: 'Reports', icon: BarChart3 },
+      { key: 'audit', title: 'Audit History', icon: ClipboardList },
       { key: 'settings', title: 'Settings', icon: Settings },
     ],
   },
@@ -220,9 +221,10 @@ export function App() {
           {(activeNav === 'categories' || activeNav === 'products' || activeNav === 'csv-import' || activeNav === 'stock') && (
             <CatalogAndStockPage section={activeNav} />
           )}
-          {(activeNav === 'riders' || activeNav === 'coupons' || activeNav === 'promotions' || activeNav === 'customers' || activeNav === 'support' || activeNav === 'permissions' || activeNav === 'reports' || activeNav === 'settings') && (
+          {(activeNav === 'riders' || activeNav === 'coupons' || activeNav === 'promotions' || activeNav === 'customers' || activeNav === 'support' || activeNav === 'reports' || activeNav === 'settings') && (
             <GrowthOpsPages section={activeNav} />
           )}
+          {activeNav === 'audit' && <AdminAuditPage />}
         </main>
       </div>
     </div>

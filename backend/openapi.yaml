@@ -95,7 +95,7 @@ paths:
   /admin/stores:
     get:
       security: [{ bearerAuth: [] }]
-      summary: List stores (scoped for store_manager)
+      summary: List stores
       responses: { '200': { description: Store list } }
     post:
       security: [{ bearerAuth: [] }]
@@ -136,7 +136,7 @@ paths:
   /admin/orders:
     get:
       security: [{ bearerAuth: [] }]
-      summary: List orders (store-scoped for store_manager)
+      summary: List orders
       responses: { '200': { description: Order list } }
   /admin/orders/{id}/assign-rider:
     post:

@@ -4,11 +4,14 @@ import { z } from 'zod';
 import { ApiError, canonicalRiderPhone, distanceMetres, MAX_RADIUS, riderPhoneAliases } from '../domain.js';
 import { config } from '../config.js';
 import { runInTransaction } from '../db.js';
-import { assertStoreScope, hashPassword, requireAuth, requireRole, validate } from '../lib/auth.js';
-import { dateRange, indiaDateRange, objectId, pinCode } from '../lib/vendorInput.js';
+import { requireAuth, requireRole, validate } from '../lib/auth.js';
+import { dateRange, escapeSearch, indiaDateRange, objectId, orderFilters, pagination, pinCode, registration } from '../lib/vendorInput.js';
+import { registerVendor } from './vendor.js';
 import { generateVendorSettlement } from '../services/vendorSettlement.js';
+import { overdueOrderFilter, orderAlerts, codReconciliation, previewProductImport } from '../services/adminOperations.js';
 import {
   BusinessSettings,
+  AdminAudit,
   Category,
   Coupon,
   CoverageRequest,
@@ -33,9 +36,22 @@ import {
   transitionOrder,
 } from '../services/orderService.js';
 
+const adminAudit = (req, action, target, summary, session = null) => AdminAudit.create([
+  { actor: req.user.id, action, target: String(target ?? ''), summary },
+], { session });
+
 export function createAdminRouter({ getIo }) {
   const router = Router();
-  router.use(requireAuth, requireRole('admin', 'store_manager'));
+  router.use(requireAuth, requireRole('admin'));
+
+  router.get('/audit', validate(pagination(25), 'query'), async (_req, res) => {
+    const { q, page, limit } = res.locals.validatedQuery;
+    const term = new RegExp(escapeSearch(q), 'i');
+    const filter = q ? { $or: [{ action: term }, { summary: term }, { target: term }] } : {};
+    const [events, total] = await Promise.all([AdminAudit.find(filter).populate('actor', 'name email')
+      .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(), AdminAudit.countDocuments(filter)]);
+    res.json({ events, total });
+  });
 
   const coordsSchema = z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)]);
 
@@ -175,8 +191,7 @@ export function createAdminRouter({ getIo }) {
 
   router.get('/stores', async (req, res, next) => {
     try {
-      const filter = req.user.role === 'store_manager' ? { _id: { $in: req.user.storeIds } } : {};
-      const stores = await Store.find(filter).sort({ name: 1 }).lean();
+      const stores = await Store.find().sort({ name: 1 }).lean();
       res.json({ stores });
     } catch (err) {
       next(err);
@@ -185,7 +200,6 @@ export function createAdminRouter({ getIo }) {
 
   router.patch('/stores/:id', validate(storeSchema.partial()), async (req, res, next) => {
     try {
-      assertStoreScope(req.user, req.params.id);
       const update = { ...req.body };
       if (update.coordinates) {
         update.location = { type: 'Point', coordinates: update.coordinates };
@@ -230,6 +244,7 @@ export function createAdminRouter({ getIo }) {
 
   router.post('/products', requireRole('admin'), validate(productSchema), async (req, res, next) => {
     try {
+      if (req.body.pricePaise > req.body.mrpPaise) throw new ApiError(400, 'INVALID_PRICE', 'Selling price cannot exceed MRP.');
       const product = await Product.create(req.body);
       res.status(201).json({ product });
     } catch (err) {
@@ -248,8 +263,18 @@ export function createAdminRouter({ getIo }) {
 
   router.patch('/products/:id', requireRole('admin'), validate(productSchema.partial()), async (req, res, next) => {
     try {
-      const product = await Product.findByIdAndUpdate(req.params.id, req.body, { new: true });
-      if (!product) throw new ApiError(404, 'PRODUCT_NOT_FOUND', 'Product not found.');
+      const product = await runInTransaction(async session => {
+        const row = await Product.findById(req.params.id).session(session);
+        if (!row) throw new ApiError(404, 'PRODUCT_NOT_FOUND', 'Product not found.');
+        const previousPrice = row.pricePaise;
+        const previousMrp = row.mrpPaise;
+        row.set(req.body);
+        if (row.pricePaise > row.mrpPaise) throw new ApiError(400, 'INVALID_PRICE', 'Selling price cannot exceed MRP.');
+        await row.save({ session });
+        await adminAudit(req, 'product.update', row._id,
+          `${row.sku} price ${previousPrice} → ${row.pricePaise} paise, MRP ${previousMrp} → ${row.mrpPaise} paise`, session);
+        return row;
+      });
       res.json({ product });
     } catch (err) {
       next(err);
@@ -266,7 +291,6 @@ export function createAdminRouter({ getIo }) {
 
   router.put('/stores/:storeId/inventory/:productId', validate(inventorySchema), async (req, res, next) => {
     try {
-      assertStoreScope(req.user, req.params.storeId);
       const [store, product] = await Promise.all([
         Store.findById(req.params.storeId),
         Product.findById(req.params.productId),
@@ -287,7 +311,6 @@ export function createAdminRouter({ getIo }) {
 
   router.get('/stores/:storeId/inventory', async (req, res, next) => {
     try {
-      assertStoreScope(req.user, req.params.storeId);
       const items = await Inventory.find({ store: req.params.storeId }).populate('product').lean();
       res.json({ inventory: items });
     } catch (err) {
@@ -370,19 +393,20 @@ export function createAdminRouter({ getIo }) {
   });
 
   // Orders & Fulfillment
-  router.get('/orders', async (req, res, next) => {
+  const adminOrderQuery = orderFilters.and(z.object({ storeId: objectId.optional(), alert: z.enum(['accept', 'assign', 'pickup', 'any']).optional() }));
+  router.get('/orders', validate(adminOrderQuery, 'query'), async (req, res, next) => {
     try {
-      const filter = {};
-      if (req.user.role === 'store_manager') {
-        filter.store = { $in: req.user.storeIds };
-      } else if (req.query.storeId) {
-        filter.store = req.query.storeId;
-      }
-      if (req.query.status) {
-        filter.status = req.query.status;
-      }
-      const orders = await Order.find(filter).sort({ createdAt: -1 }).limit(100).lean();
-      res.json({ orders });
+      const { storeId, status, q, from, to, page, alert } = res.locals.validatedQuery;
+      const limit = req.query.limit === undefined && req.query.page === undefined ? 100 : res.locals.validatedQuery.limit;
+      const term = new RegExp(escapeSearch(q), 'i');
+      const filter = { ...(storeId && { store: storeId }), ...(status && { status }),
+        ...((from || to) && { createdAt: indiaDateRange({ from, to }) }),
+        ...(q && { $or: [{ orderNumber: term }, { 'addressSnapshot.line1': term }, { 'storeSnapshot.name': term }] }) };
+      const scope = alert ? { $and: [filter, overdueOrderFilter(alert)] } : filter;
+      const [orders, total, overdue] = await Promise.all([Order.find(scope).sort({ createdAt: -1, _id: -1 })
+        .skip((page - 1) * limit).limit(limit).lean(), Order.countDocuments(scope),
+      Order.countDocuments({ $and: [storeId ? { store: storeId } : {}, overdueOrderFilter('any')] })]);
+      res.json({ orders: orders.map(order => ({ ...order, dispatchAlerts: orderAlerts(order) })), total, overdue });
     } catch (err) {
       next(err);
     }
@@ -392,7 +416,6 @@ export function createAdminRouter({ getIo }) {
     try {
       const order = await Order.findById(req.params.id).lean();
       if (!order) throw new ApiError(404, 'ORDER_NOT_FOUND', 'Order not found.');
-      assertStoreScope(req.user, order.store);
       res.json({ order });
     } catch (err) {
       next(err);
@@ -450,7 +473,6 @@ export function createAdminRouter({ getIo }) {
   // Dashboard
   router.get('/dashboard', async (req, res, next) => {
     try {
-      const storeFilter = req.user.role === 'store_manager' ? { store: { $in: req.user.storeIds } } : {};
       const startOfDay = new Date();
       startOfDay.setHours(0, 0, 0, 0);
 
@@ -462,12 +484,12 @@ export function createAdminRouter({ getIo }) {
         lowStockCount,
         recentOrders,
       ] = await Promise.all([
-        Order.find({ ...storeFilter, createdAt: { $gte: startOfDay }, status: { $ne: 'cancelled' } }).select('pricing.totalPaise').lean(),
-        Order.countDocuments({ ...storeFilter, status: { $in: ['placed', 'confirmed', 'preparing', 'ready_for_pickup', 'rider_assigned', 'picked_up', 'out_for_delivery'] } }),
-        Store.countDocuments(req.user.role === 'store_manager' ? { _id: { $in: req.user.storeIds }, active: true } : { active: true }),
+        Order.find({ createdAt: { $gte: startOfDay }, status: { $ne: 'cancelled' } }).select('pricing.totalPaise').lean(),
+        Order.countDocuments({ status: { $in: ['placed', 'confirmed', 'preparing', 'ready_for_pickup', 'rider_assigned', 'picked_up', 'out_for_delivery'] } }),
+        Store.countDocuments({ active: true }),
         Rider.countDocuments({ active: true }),
-        Inventory.countDocuments({ ...(req.user.role === 'store_manager' ? { store: { $in: req.user.storeIds } } : {}), availableQty: { $lte: 5 }, active: true }),
-        Order.find(storeFilter).sort({ createdAt: -1 }).limit(10).lean(),
+        Inventory.countDocuments({ availableQty: { $lte: 5 }, active: true }),
+        Order.find().sort({ createdAt: -1 }).limit(10).lean(),
       ]);
 
       const revenueTodayPaise = todayOrders.reduce((sum, o) => sum + (o.pricing?.totalPaise || 0), 0);
@@ -491,9 +513,7 @@ export function createAdminRouter({ getIo }) {
   router.get('/inventory', async (req, res, next) => {
     try {
       const filter = {};
-      if (req.user.role === 'store_manager') {
-        filter.store = { $in: req.user.storeIds };
-      } else if (req.query.storeId) {
+      if (req.query.storeId) {
         filter.store = req.query.storeId;
       }
       const inventory = await Inventory.find(filter).populate('product').populate('store', 'name').lean();
@@ -503,44 +523,29 @@ export function createAdminRouter({ getIo }) {
     }
   });
 
-  // CSV Product Import
-  router.post('/products/import', requireRole('admin'), validate(z.object({
-    csv: z.string().min(1),
-  })), async (req, res, next) => {
-    try {
-      const lines = req.body.csv.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-      if (lines.length < 2) throw new ApiError(400, 'INVALID_CSV', 'CSV must include header and at least one row.');
-      const headers = lines[0].split(',').map(h => h.trim());
-      let imported = 0;
-      for (const line of lines.slice(1)) {
-        const cols = line.split(',').map(c => c.trim());
-        const row = Object.fromEntries(headers.map((h, idx) => [h, cols[idx] ?? '']));
-        if (!row.sku || !row.name) continue;
-        const mrpPaise = Math.max(100, Number(row.mrpPaise) || 1000);
-        const pricePaise = Math.max(100, Number(row.pricePaise) || mrpPaise);
-        await Product.findOneAndUpdate(
-          { sku: row.sku },
-          {
-            $set: {
-              name: row.name,
-              nameTe: row.nameTe || '',
-              category: row.category || 'general',
-              unit: row.unit || '1 unit',
-              imageUrl: row.imageUrl || '/assets/products/rice.svg',
-              mrpPaise,
-              pricePaise,
-              aliases: row.aliases ? row.aliases.split('|').map(s => s.trim()).filter(Boolean) : [],
-              active: true,
-            },
-          },
-          { upsert: true, new: true },
-        );
-        imported += 1;
-      }
-      res.json({ imported });
-    } catch (err) {
-      next(err);
-    }
+  const csvInput = z.object({ csv: z.string().min(1).max(500_000) });
+  router.post('/products/import/preview', validate(csvInput), async (req, res) => {
+    const preview = await previewProductImport(req.body.csv, productSchema);
+    res.json({ hash: preview.hash, rows: preview.rows.map(({ product, ...row }) => row) });
+  });
+
+  router.post('/products/import', validate(csvInput.extend({ confirmHash: z.string().regex(/^[a-f\d]{64}$/) })), async (req, res) => {
+    const preview = await previewProductImport(req.body.csv, productSchema);
+    if (preview.hash !== req.body.confirmHash) throw new ApiError(409, 'CSV_CHANGED', 'Preview the updated CSV before importing.');
+    if (preview.rows.some(row => row.errors.length)) throw new ApiError(400, 'INVALID_CSV', 'Correct all preview errors before importing.');
+    await runInTransaction(async session => {
+      const prior = await Product.find({ sku: { $in: preview.rows.map(row => row.sku) } }).select('sku pricePaise mrpPaise').session(session).lean();
+      const bySku = new Map(prior.map(row => [row.sku, row]));
+      await Product.bulkWrite(preview.rows.map(row => ({ updateOne: {
+        filter: { sku: row.sku }, update: { $set: row.product }, upsert: true,
+      } })), { session });
+      await adminAudit(req, 'product.import', preview.hash, 'Imported ' + preview.rows.length + ' product rows', session);
+      const changes = preview.rows.filter(row => bySku.get(row.sku)?.pricePaise !== row.product.pricePaise ||
+        bySku.get(row.sku)?.mrpPaise !== row.product.mrpPaise).map(row => ({ actor: req.user.id, action: 'product.import-price',
+        target: row.sku, summary: `Price ${bySku.get(row.sku)?.pricePaise ?? 'new'} → ${row.product.pricePaise} paise, MRP ${bySku.get(row.sku)?.mrpPaise ?? 'new'} → ${row.product.mrpPaise} paise` }));
+      if (changes.length) await AdminAudit.insertMany(changes, { session });
+    });
+    res.json({ imported: preview.rows.length });
   });
 
   // Categories
@@ -644,92 +649,83 @@ export function createAdminRouter({ getIo }) {
   });
 
   // Support Tickets & Coverage Requests
-  router.get('/support', async (_req, res, next) => {
-    try {
-      const tickets = await SupportTicket.find().populate('customer', 'email phone name').sort({ createdAt: -1 }).limit(100).lean();
-      res.json({ tickets });
-    } catch (err) {
-      next(err);
-    }
+  const ticketStatuses = z.enum(['open', 'in_progress', 'resolved']);
+  const ticketFilters = pagination(25).and(z.object({ status: ticketStatuses.optional() }));
+  router.get('/support', validate(ticketFilters, 'query'), async (_req, res) => {
+    const { page, limit, q, status } = res.locals.validatedQuery;
+    const term = new RegExp(escapeSearch(q), 'i');
+    const filter = { ...(status && { status }), ...(q && { $or: [{ subject: term }, { message: term }] }) };
+    const [tickets, total, admins] = await Promise.all([
+      SupportTicket.find(filter).populate('customer', 'email phone name').populate('order', 'orderNumber').populate('assignedAdmin', 'name email')
+        .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      SupportTicket.countDocuments(filter), User.find({ role: 'admin', active: true }).select('name email').sort({ name: 1 }).lean(),
+    ]);
+    res.json({ tickets, total, admins });
   });
 
   router.patch('/support/:id', validate(z.object({
-    status: z.enum(['open', 'in_progress', 'resolved']).optional(),
-    adminNote: z.string().max(500).optional(),
-  })), async (req, res, next) => {
-    try {
-      const update = { ...req.body };
-      if (update.status === 'resolved') update.resolvedAt = new Date();
-      const ticket = await SupportTicket.findByIdAndUpdate(req.params.id, update, { new: true });
-      if (!ticket) throw new ApiError(404, 'TICKET_NOT_FOUND', 'Support ticket not found.');
-      res.json({ ticket });
-    } catch (err) {
-      next(err);
-    }
+    status: ticketStatuses.optional(), assignedAdmin: objectId.nullable().optional(), orderNumber: z.string().trim().max(80).optional(),
+    note: z.string().trim().min(1).max(500).optional(), adminNote: z.string().trim().max(500).optional(),
+  }).refine(value => Object.keys(value).length > 0)), async (req, res) => {
+    const ticket = await runInTransaction(async session => {
+      const record = await SupportTicket.findById(req.params.id).session(session);
+      if (!record) throw new ApiError(404, 'TICKET_NOT_FOUND', 'Support ticket not found.');
+      const { assignedAdmin, orderNumber, status, note, adminNote } = req.body;
+      if (assignedAdmin !== undefined) {
+        if (assignedAdmin && !await User.exists({ _id: assignedAdmin, role: 'admin', active: true }).session(session)) {
+          throw new ApiError(400, 'ADMIN_NOT_FOUND', 'Choose an active administrator.');
+        }
+        record.assignedAdmin = assignedAdmin;
+      }
+      if (orderNumber !== undefined) {
+        const order = orderNumber ? await Order.findOne({ orderNumber, customer: record.customer }).select('_id').session(session) : null;
+        if (orderNumber && !order) throw new ApiError(400, 'ORDER_MISMATCH', 'The order must belong to this customer.');
+        record.order = order?._id ?? null;
+      }
+      if (status !== undefined) {
+        if (status === 'resolved' && record.status !== 'resolved') record.resolvedAt = new Date();
+        if (status !== 'resolved') record.resolvedAt = undefined;
+        record.status = status;
+      }
+      if (adminNote !== undefined) record.adminNote = adminNote;
+      if (note) record.internalNotes.push({ author: req.user.id, text: note, at: new Date() });
+      await record.save({ session });
+      await adminAudit(req, 'support.update', record._id, 'Support ticket ' + record.status, session);
+      return record;
+    });
+    res.json({ ticket });
   });
 
-  router.get('/coverage-requests', async (_req, res, next) => {
-    try {
-      const requests = await CoverageRequest.find().sort({ createdAt: -1 }).limit(100).lean();
-      res.json({ requests });
-    } catch (err) {
-      next(err);
-    }
+  const coverageStatuses = z.enum(['pending', 'reviewed', 'planned', 'resolved']);
+  router.get('/coverage-requests', validate(pagination(25).and(z.object({ status: coverageStatuses.optional() })), 'query'), async (_req, res) => {
+    const { page, limit, q, status } = res.locals.validatedQuery;
+    const term = new RegExp(escapeSearch(q), 'i');
+    const filter = { ...(status && { status }), ...(q && { $or: [{ villageName: term }, { landmark: term }] }) };
+    const [requests, total] = await Promise.all([CoverageRequest.find(filter).sort({ createdAt: -1, _id: -1 })
+      .skip((page - 1) * limit).limit(limit).lean(), CoverageRequest.countDocuments(filter)]);
+    res.json({ requests, total });
   });
 
-  // Staff Permissions (admin only)
-  router.get('/staff', requireRole('admin'), async (_req, res, next) => {
-    try {
-      const staff = await User.find({ role: { $in: ['admin', 'store_manager'] } }).sort({ createdAt: -1 }).lean();
-      res.json({ staff });
-    } catch (err) {
-      next(err);
-    }
+  router.patch('/coverage-requests/:id', validate(z.object({ status: coverageStatuses, adminNote: z.string().trim().max(500).default('') })), async (req, res) => {
+    const request = await runInTransaction(async session => {
+      const row = await CoverageRequest.findByIdAndUpdate(req.params.id,
+        { ...req.body, reviewedBy: req.user.id, reviewedAt: new Date() }, { returnDocument: 'after', session });
+      if (!row) throw new ApiError(404, 'COVERAGE_REQUEST_NOT_FOUND', 'Coverage request not found.');
+      await adminAudit(req, 'coverage.update', row._id, 'Coverage request ' + row.status, session);
+      return row;
+    });
+    res.json({ request });
   });
 
-  router.post('/staff', requireRole('admin'), validate(z.object({
-    name: z.string().min(1).max(120),
-    email: z.string().email(),
-    password: z.string().min(6),
-    role: z.enum(['admin', 'store_manager']),
-    storeIds: z.array(z.string()).optional().default([]),
-  })), async (req, res, next) => {
-    try {
-      const staff = await User.create({
-        name: req.body.name,
-        email: req.body.email.toLowerCase(),
-        passwordHash: hashPassword(req.body.password),
-        role: req.body.role,
-        storeIds: req.body.storeIds,
-        active: true,
-      });
-      res.status(201).json({ staff: { _id: staff._id, name: staff.name, email: staff.email, role: staff.role, storeIds: staff.storeIds, active: staff.active } });
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  router.patch('/staff/:id', requireRole('admin'), validate(z.object({
-    role: z.enum(['admin', 'store_manager']).optional(),
-    storeIds: z.array(z.string()).optional(),
-    active: z.boolean().optional(),
-  })), async (req, res, next) => {
-    try {
-      const staff = await User.findByIdAndUpdate(req.params.id, req.body, { new: true });
-      if (!staff) throw new ApiError(404, 'STAFF_NOT_FOUND', 'Staff user not found.');
-      res.json({ staff });
-    } catch (err) {
-      next(err);
-    }
+  router.get('/reports/cod', validate(z.object({ from: z.iso.date(), to: z.iso.date() }).refine(({ from, to }) =>
+    from <= to && Date.parse(to) - Date.parse(from) < 31 * 86_400_000, 'Choose a period of up to 31 days.'), 'query'), async (_req, res) => {
+    res.json(await codReconciliation(indiaDateRange(res.locals.validatedQuery)));
   });
 
   // Reports
   router.get('/reports', async (req, res, next) => {
     try {
       const match = {};
-      if (req.user.role === 'store_manager') {
-        match.store = { $in: req.user.storeIds };
-      }
       const [byStatus, byPaymentMethod] = await Promise.all([
         Order.aggregate([
           { $match: match },
@@ -783,6 +779,7 @@ export function createAdminRouter({ getIo }) {
   });
 
   // Vendor Registrations
+  router.post('/vendor-registrations', validate(registration), registerVendor);
   router.get('/vendor-registrations', requireRole('admin'), async (req, res, next) => {
     try {
       const filter = req.query.status ? { status: req.query.status } : {};
@@ -830,6 +827,7 @@ export function createAdminRouter({ getIo }) {
       reg.approvedUserId = user._id;
       reg.passwordHash = undefined;
       await reg.save({ session });
+      await adminAudit(req, 'vendor.approve', vendor._id, `Approved ${vendor.name}`, session);
 
       return { vendorId: vendor._id, storeId: store._id };
     });
@@ -942,17 +940,18 @@ export function createAdminRouter({ getIo }) {
 
   router.post('/settlements/:id/mark-paid', requireRole('admin'), validate(z.object({ transactionRef: z.string().trim().min(1).max(120) })), async (req, res, next) => {
     try {
-      const settlement = await Settlement.findOneAndUpdate(
-        { _id: req.params.id, status: { $ne: 'paid' } },
-        { status: 'paid', paidAt: new Date(), transactionRef: req.body.transactionRef },
-        { returnDocument: 'after' },
-      );
-      if (!settlement) {
-        const existing = await Settlement.findById(req.params.id);
-        if (!existing) throw new ApiError(404, 'NOT_FOUND', 'Settlement not found.');
-        if (existing.transactionRef === req.body.transactionRef) return res.json({ ok: true, settlement: existing });
-        throw new ApiError(409, 'SETTLEMENT_PAID', 'This settlement is already marked paid.');
-      }
+      const settlement = await runInTransaction(async session => {
+        const row = await Settlement.findById(req.params.id).session(session);
+        if (!row) throw new ApiError(404, 'NOT_FOUND', 'Settlement not found.');
+        if (row.status === 'paid') {
+          if (row.transactionRef === req.body.transactionRef) return row;
+          throw new ApiError(409, 'SETTLEMENT_PAID', 'This settlement is already marked paid.');
+        }
+        row.set({ status: 'paid', paidAt: new Date(), transactionRef: req.body.transactionRef });
+        await row.save({ session });
+        await adminAudit(req, 'settlement.paid', row._id, `Recorded vendor payout of ${row.netEarningsPaise} paise`, session);
+        return row;
+      });
       res.json({ ok: true, settlement });
     } catch (err) { next(err); }
   });

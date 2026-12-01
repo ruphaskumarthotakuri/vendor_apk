@@ -9,7 +9,7 @@ import {
   isOpen,
   priceCart,
 } from '../src/domain.js';
-import { assertStoreScope, hashPassword, signJwt, verifyJwt, verifyPassword } from '../src/lib/auth.js';
+import { assertAdmin, hashPassword, signJwt, verifyJwt, verifyPassword } from '../src/lib/auth.js';
 
 test('MAX_RADIUS is 3000 metres and distanceMetres computes haversine accurately', () => {
   assert.equal(MAX_RADIUS, 3000);
@@ -77,7 +77,7 @@ test('assertTransition enforces valid order state machine transitions', () => {
   assert.throws(() => assertTransition('delivered', 'cancelled'), err => err.code === 'INVALID_TRANSITION');
 });
 
-test('JWT, password hashing, and store scope authorization work as expected', () => {
+test('JWT, password hashing, and admin authorization work as expected', () => {
   const hash = hashPassword('StrongPass!23');
   assert.equal(verifyPassword('StrongPass!23', hash), true);
   assert.equal(verifyPassword('WrongPass', hash), false);
@@ -88,10 +88,9 @@ test('JWT, password hashing, and store scope authorization work as expected', ()
   assert.equal(claims.role, 'customer');
   assert.equal(verifyJwt(`${token}tamper`), null);
 
-  assert.doesNotThrow(() => assertStoreScope({ role: 'admin', storeIds: [] }, 'store-a'));
-  assert.doesNotThrow(() => assertStoreScope({ role: 'store_manager', storeIds: ['store-a'] }, 'store-a'));
+  assert.doesNotThrow(() => assertAdmin({ role: 'admin' }));
   assert.throws(
-    () => assertStoreScope({ role: 'store_manager', storeIds: ['store-a'] }, 'store-b'),
-    err => err instanceof ApiError && err.code === 'STORE_SCOPE_DENIED' && err.status === 403,
+    () => assertAdmin({ role: 'vendor' }),
+    err => err instanceof ApiError && err.code === 'FORBIDDEN' && err.status === 403,
   );
 });

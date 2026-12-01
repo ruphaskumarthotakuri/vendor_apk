@@ -36,7 +36,7 @@ export function LoginPage({ onSuccess }: { onSuccess: (user: any, token: string)
         </header>
         {error && <div role="alert" className="alert alert-error">{error}</div>}
         <div className="field" style={{ marginBottom: 12 }}>
-          <label htmlFor="login-email">Staff Email</label>
+          <label htmlFor="login-email">Admin email</label>
           <input
             id="login-email"
             className="input"
