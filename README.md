@@ -23,7 +23,7 @@ Import the same GitHub repository into one Vercel project per website. Each webs
 
 1. In each project, enable **Include source files outside of the Root Directory in the Build Step**. Both sites import from `ui/` and `config/`, and the admin console uses the repository's npm workspace and root lockfile. Keep the default install command.
 2. Both production websites use `https://vendor-apk-backend.vercel.app/api/v1` by default. If `VITE_API_BASE` is already set in a build environment, it overrides the default. Socket.IO uses the API host by default. Set `VITE_SOCKET_ORIGIN` only if Socket.IO runs on another host.
-3. Set `ADMIN_ORIGIN` and `VENDOR_ORIGIN` on the backend to the corresponding website origins, for example `https://admin.example.com` and `https://vendor.example.com`. Redeploy the backend after changing its environment. To connect a Vercel preview to the API, configure its origin on a backend for that environment.
+3. The production backend allows `https://vendor-apk-inky.vercel.app` (admin) and `https://vendor-apk-dmc9.vercel.app` (vendor) by default. If `ADMIN_ORIGIN` or `VENDOR_ORIGIN` is already set on Vercel, it overrides the corresponding default. Redeploy the backend after changing its environment. To connect a Vercel preview to the API, configure its origin on a backend for that environment.
 4. The API requires a MongoDB replica set and production secrets from [backend/.env.example](backend/.env.example). Check `/api/v1/health` on the API host before testing sign-in. Run the background worker where it can keep running with access to the same database.
 
 ## Environment Setup

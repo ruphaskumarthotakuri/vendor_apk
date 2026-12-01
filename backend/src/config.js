@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
 
 const isProduction = process.env.NODE_ENV === 'production';
-const webOrigins = [process.env.ADMIN_ORIGIN || 'http://localhost:5173', process.env.VENDOR_ORIGIN]
-  .map(origin => origin?.trim())
-  .filter(Boolean);
+const webOrigins = [
+  process.env.ADMIN_ORIGIN?.trim() || (isProduction ? 'https://vendor-apk-inky.vercel.app' : 'http://localhost:5173'),
+  process.env.VENDOR_ORIGIN?.trim() || (isProduction ? 'https://vendor-apk-dmc9.vercel.app' : ''),
+].map(origin => origin.replace(/\/+$/, '')).filter(Boolean);
 if (!isProduction) {
   webOrigins.push('http://localhost:8081', 'http://127.0.0.1:8081', 'http://localhost:19006', 'http://localhost:5174', 'http://localhost:5175');
 }
