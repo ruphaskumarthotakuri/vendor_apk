@@ -1,14 +1,14 @@
 import mongoose from 'mongoose';
 import { config } from './config.js';
 import { DeliveryAssignment, RiderDocument, RiderLedger, RiderLocation, RiderSession } from './models/delivery.js';
-import { Rider } from './models/index.js';
+import { Rider, VendorRegistration, Village } from './models/index.js';
 
 export async function connectDb(uri = config.mongodbUri) {
   if (mongoose.connection.readyState === 1) return mongoose.connection;
   await mongoose.connect(uri, {
     serverSelectionTimeoutMS: 5000,
   });
-  await Promise.all([DeliveryAssignment, Rider, RiderDocument, RiderLedger, RiderLocation, RiderSession].map(model => model.init()));
+  await Promise.all([DeliveryAssignment, Rider, RiderDocument, RiderLedger, RiderLocation, RiderSession, VendorRegistration, Village].map(model => model.init()));
   return mongoose.connection;
 }
 

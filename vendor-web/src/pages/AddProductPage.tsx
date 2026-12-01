@@ -158,11 +158,11 @@ export default function AddProductPage() {
             <div className="flex gap-3">
               <div className="form-group flex-1">
                 <label className="form-label">MRP (₹) *</label>
-                <input className="form-input" type="number" value={reqForm.mrp} onChange={e => setReqForm(f => ({ ...f, mrp: e.target.value }))} required />
+                <input className="form-input" type="number" min={0.01} step={0.01} value={reqForm.mrp} onChange={e => setReqForm(f => ({ ...f, mrp: e.target.value }))} required />
               </div>
               <div className="form-group flex-1">
                 <label className="form-label">Selling Price (₹) *</label>
-                <input className="form-input" type="number" value={reqForm.price} onChange={e => setReqForm(f => ({ ...f, price: e.target.value }))} required />
+                <input className="form-input" type="number" min={0.01} step={0.01} max={reqForm.mrp || undefined} value={reqForm.price} onChange={e => setReqForm(f => ({ ...f, price: e.target.value }))} required />
               </div>
             </div>
             <div className="form-group">
@@ -185,11 +185,11 @@ export default function AddProductPage() {
             <form onSubmit={handleAddFromCatalogue}>
               <div className="form-group">
                 <label className="form-label">Your Selling Price (₹) — MRP {rs(selected.mrpPaise)}</label>
-                <input className="form-input" type="number" value={price} onChange={e => setPrice(e.target.value)} required />
+                <input className="form-input" type="number" min={0.01} step={0.01} max={selected.mrpPaise / 100} value={price} onChange={e => setPrice(e.target.value)} required />
               </div>
               <div className="form-group">
                 <label className="form-label">Initial Stock Quantity</label>
-                <input className="form-input" type="number" value={qty} onChange={e => setQty(e.target.value)} required />
+                <input className="form-input" type="number" min={0} step={1} value={qty} onChange={e => setQty(e.target.value)} required />
               </div>
               <div className="flex gap-2 justify-between">
                 <button type="button" className="btn btn-secondary" onClick={() => setSelected(null)}>Cancel</button>

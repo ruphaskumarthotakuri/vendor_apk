@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, ReactNode } from 'react';
-import { api, User, clearToken, setToken } from './api';
+import React, { createContext, useContext, useEffect, useRef, useState, useCallback, ReactNode } from 'react';
+import { api, User, clearToken, connectVendorSocket, setToken } from './api';
 
 // ─── Auth Context ───────────────────────────────────────────────────────────
 interface AuthCtx { user: User | null; loading: boolean; login: (token: string, user: User) => void; logout: () => void; }
@@ -55,6 +55,7 @@ import EarningsPage from './pages/EarningsPage';
 import StoreSettingsPage from './pages/StoreSettingsPage';
 import NotificationsPage from './pages/NotificationsPage';
 import ProfilePage from './pages/ProfilePage';
+import ResetPasswordPage from './pages/ResetPasswordPage';
 
 // ─── Sidebar ─────────────────────────────────────────────────────────────────
 import {
@@ -116,6 +117,63 @@ function Sidebar({ page, setPage, sidebarOpen, setSidebarOpen }: { page: Page; s
 function Shell() {
   const [page, setPage] = useState<Page>('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [pending, setPending] = useState(0);
+  const [revision, setRevision] = useState(0);
+  const [sound, setSound] = useState(false);
+  const audio = useRef<AudioContext | null>(null);
+  const soundEnabled = useRef(false);
+  const latestPending = useRef<string>();
+  const announced = useRef(new Set<string>());
+  const { showToast } = useToast();
+  const announce = useCallback((orderId: string) => {
+    if (announced.current.has(orderId)) return;
+    if (announced.current.size >= 100) {
+      const oldest = announced.current.values().next().value;
+      if (oldest) announced.current.delete(oldest);
+    }
+    announced.current.add(orderId);
+    showToast('New order received', 'info');
+    const context = audio.current;
+    if (!soundEnabled.current || context?.state !== 'running') return;
+    const tone = context.createOscillator();
+    const volume = context.createGain();
+    tone.frequency.value = 680;
+    volume.gain.value = 0.07;
+    tone.connect(volume).connect(context.destination);
+    tone.start();
+    tone.stop(context.currentTime + 0.25);
+    tone.onended = () => { tone.disconnect(); volume.disconnect(); };
+  }, [showToast]);
+  const refreshOrders = useCallback(() => {
+    setRevision(value => value + 1);
+    void api.orders('placed', 1, { limit: 1 }).then(result => {
+      setPending(result.total);
+      const order = result.items[0];
+      const cursor = order ? `${order.createdAt}/${order._id}` : '';
+      if (latestPending.current !== undefined && cursor > latestPending.current && order) announce(order._id);
+      if (latestPending.current === undefined || cursor > latestPending.current) latestPending.current = cursor;
+    }).catch(() => {});
+  }, [announce]);
+  useEffect(() => {
+    const socket = connectVendorSocket();
+    socket.on('connect', refreshOrders);
+    socket.on('order:updated', refreshOrders);
+    socket.on('order:created', ({ orderId }: { orderId: string }) => { announce(orderId); refreshOrders(); });
+    refreshOrders();
+    const timer = window.setInterval(refreshOrders, 30000);
+    return () => { window.clearInterval(timer); socket.disconnect(); };
+  }, [refreshOrders, announce]);
+  useEffect(() => () => { void audio.current?.close(); audio.current = null; }, []);
+
+  async function toggleSound() {
+    if (soundEnabled.current) { soundEnabled.current = false; setSound(false); return; }
+    try {
+      audio.current ??= new AudioContext();
+      await audio.current.resume();
+      soundEnabled.current = true;
+      setSound(true);
+    } catch { showToast('Sound alerts are unavailable in this browser.', 'error'); }
+  }
   useEffect(() => {
     if (!sidebarOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -127,13 +185,13 @@ function Shell() {
 
   const pageLabels: Record<Page, string> = { dashboard: 'Dashboard', orders: 'Orders', inventory: 'Inventory', products: 'Products', 'add-product': 'Add Product', earnings: 'Earnings', store: 'Store Settings', notifications: 'Notifications', profile: 'Profile' };
 
-  const PageComponent: Record<Page, React.ComponentType<Record<string, never>>> = {
-    dashboard: DashboardPage, orders: OrdersPage, inventory: InventoryPage,
+  const PageComponent: Record<Exclude<Page, 'orders'>, React.ComponentType<Record<string, never>>> = {
+    dashboard: DashboardPage, inventory: InventoryPage,
     products: ProductsPage, 'add-product': AddProductPage,
     earnings: EarningsPage, store: StoreSettingsPage,
     notifications: NotificationsPage, profile: ProfilePage,
   };
-  const Comp = PageComponent[page];
+  const Comp = page === 'orders' ? null : PageComponent[page];
 
   return (
     <div className="shell">
@@ -145,8 +203,12 @@ function Shell() {
             <button className="mobile-menu-btn" aria-label="Toggle navigation" aria-controls="vendor-navigation" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(o => !o)}>{sidebarOpen ? <X size={18} /> : <Menu size={18} />}</button>
             <strong>{pageLabels[page]}</strong>
           </div>
+          <div className="topbar-section">
+            <button type="button" className="btn btn-secondary btn-sm" aria-pressed={sound} onClick={toggleSound}><Bell size={14} /> Sound {sound ? 'on' : 'off'}</button>
+            {pending > 0 && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPage('orders')}>{pending} new orders</button>}
+          </div>
         </header>
-        <main className="page"><Comp /></main>
+        <main className="page">{Comp ? <Comp /> : <OrdersPage revision={revision} refreshOrders={refreshOrders} />}</main>
       </div>
     </div>
   );
@@ -156,6 +218,11 @@ function Shell() {
 function AppInner() {
   const { user, loading } = useAuth();
   const [showRegister, setShowRegister] = useState(false);
+  const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('reset'));
+  if (resetToken) return <ResetPasswordPage token={resetToken} onDone={() => {
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    setResetToken(null);
+  }} />;
 
   if (loading) return <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><div className="spinner" /></div>;
   if (!user) {

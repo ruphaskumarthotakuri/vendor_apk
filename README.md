@@ -98,4 +98,10 @@ Customers create an account in the Android app using their email and password. E
 
 See [Rider operations and APK build](docs/rider.md) for rider onboarding, dispatch configuration, handover verification, and Android verification. Start both the API and worker. The API expires and retries offers by default, and the worker sends push notifications.
 
+## Vendor operations
+
+- In **Admin → Villages**, configure active villages with their center coordinates and PIN codes. **Use my location** on vendor registration finds the nearest active village within 3 km, prefills the locality and any configured PIN, and lets the vendor enter the exact shop address. Manual village selection remains available.
+- Vendors choose a password when registering. In **Admin → Vendor Approvals**, approve the account or create a one-time password reset link to share privately after confirming the vendor's identity.
+- Set the vendor's commission in **Admin → Vendors**. In **Vendor Settlements**, choose a store and date range to generate a COD statement. The statement uses delivered orders with recorded cash collection, snapshots the configured commission and discounts, and excludes already-settled orders. Record the external payout reference after paying the vendor.
+
 Use an isolated database for integration tests. The test runner clears fixture collections in the database it connects to.

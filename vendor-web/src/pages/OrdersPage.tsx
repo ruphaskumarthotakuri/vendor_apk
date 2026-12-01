@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { api, connectVendorSocket, Order } from '../api';
+import { api, Order } from '../api';
 import { useToast } from '../App';
 
 const rs = (p: number) => `₹${(p / 100).toFixed(0)}`;
@@ -13,9 +13,13 @@ const TABS = [
   { key: 'cancelled', label: 'Cancelled' },
 ];
 
-export default function OrdersPage() {
+export default function OrdersPage({ revision, refreshOrders }: { revision: number; refreshOrders: () => void }) {
   const { showToast } = useToast();
   const [status, setStatus] = useState('');
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [draft, setDraft] = useState({ q: '', from: '', to: '' });
+  const [filters, setFilters] = useState(draft);
   const [orders, setOrders] = useState<Order[]>([]);
   const [selected, setSelected] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
@@ -23,38 +27,31 @@ export default function OrdersPage() {
   const [rejectReason, setRejectReason] = useState('Out of stock');
   const [pickup, setPickup] = useState<{ orderId: string; code: string }>();
 
-  async function load() {
-    setLoading(true);
-    try {
-      const res = await api.orders(status || undefined, 1);
+  useEffect(() => {
+    let active = true;
+    api.orders(status || undefined, page, filters).then(res => {
+      if (!active) return;
       setOrders(res.items);
-      if (selected) {
-        const updated = res.items.find(x => x._id === selected._id);
-        if (updated) setSelected(updated);
-      }
-    } catch (err: any) {
-      showToast(err.message || 'Failed to load orders', 'error');
-    } finally {
-      setLoading(false);
-    }
-  }
+      setTotal(res.total);
+      if (page > 1 && res.total <= (page - 1) * 20) setPage(Math.max(1, Math.ceil(res.total / 20)));
+    }).catch(err => { if (active) showToast(err.message || 'Failed to load orders', 'error'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [status, page, filters, revision, showToast]);
 
   useEffect(() => {
-    void load();
-    const socket = connectVendorSocket();
-    socket.on('order:updated', () => {
-      setPickup(undefined);
-      void load();
-    });
-    socket.on('order:created', () => { void load(); });
-    return () => { socket.disconnect(); };
-  }, [status, selected?._id]);
+    if (!selected?._id) return;
+    let active = true;
+    setPickup(undefined);
+    api.orderDetail(selected._id).then(order => { if (active) setSelected(order); }).catch(() => {});
+    return () => { active = false; };
+  }, [selected?._id, revision]);
 
   async function runAction(fn: () => Promise<unknown>, msg: string) {
     try {
       await fn();
       showToast(msg, 'success');
-      load();
+      refreshOrders();
     } catch (err: any) {
       showToast(err.message || 'Action failed', 'error');
     }
@@ -67,16 +64,27 @@ export default function OrdersPage() {
           <h1 className="page-title">Orders</h1>
           <p className="page-subtitle">Accept, prepare, and mark orders ready for rider pickup</p>
         </div>
-        <button className="btn btn-secondary btn-sm" onClick={load}>Refresh</button>
+        <button className="btn btn-secondary btn-sm" onClick={refreshOrders}>Refresh</button>
       </div>
 
       <div className="tabs">
         {TABS.map(t => (
-          <button key={t.key} className={`tab ${status === t.key ? 'active' : ''}`} onClick={() => setStatus(t.key)}>
+          <button key={t.key} className={`tab ${status === t.key ? 'active' : ''}`} onClick={() => { setPage(1); setStatus(t.key); }}>
             {t.label}
           </button>
         ))}
       </div>
+
+      <form className="vendor-tools" onSubmit={event => {
+        event.preventDefault();
+        if (draft.from && draft.to && draft.from > draft.to) { showToast('End date must be on or after the start date.', 'error'); return; }
+        setPage(1); setFilters(draft);
+      }}>
+        <label>Order number<input className="form-input" type="search" maxLength={100} value={draft.q} onChange={event => setDraft({ ...draft, q: event.target.value })} /></label>
+        <label>From<input className="form-input" type="date" value={draft.from} onChange={event => setDraft({ ...draft, from: event.target.value })} /></label>
+        <label>To<input className="form-input" type="date" min={draft.from || undefined} value={draft.to} onChange={event => setDraft({ ...draft, to: event.target.value })} /></label>
+        <button className="btn btn-secondary">Apply filters</button>
+      </form>
 
       <div className="workspace-split">
         <div className="card">
@@ -123,6 +131,11 @@ export default function OrdersPage() {
               </table>
             </div>
           )}
+          {total > 20 && <div className="vendor-pagination">
+            <button className="btn btn-secondary btn-sm" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
+            <span>Page {page} of {Math.ceil(total / 20)}</span>
+            <button className="btn btn-secondary btn-sm" disabled={page * 20 >= total} onClick={() => setPage(page + 1)}>Next</button>
+          </div>}
         </div>
 
         {selected && (

@@ -47,6 +47,7 @@ export default function LoginPage({ onRegister }: { onRegister: () => void }) {
           </button>
         </form>
         <div className="text-center mt-4">
+          <p className="text-muted text-sm">Forgot your password? Ask your GramBasket administrator for a one-time reset link.</p>
           <button type="button" className="btn btn-secondary w-full" style={{ justifyContent: 'center' }} onClick={onRegister}>Register your shop</button>
         </div>
       </div>

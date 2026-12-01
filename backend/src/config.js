@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
 
 const isProduction = process.env.NODE_ENV === 'production';
+const vendorOrigin = (process.env.VENDOR_ORIGIN?.trim() || (isProduction ? 'https://vendor-apk-dmc9.vercel.app' : 'http://localhost:5175')).replace(/\/+$/, '');
 const webOrigins = [
   process.env.ADMIN_ORIGIN?.trim() || (isProduction ? 'https://vendor-apk-inky.vercel.app' : 'http://localhost:5173'),
-  process.env.VENDOR_ORIGIN?.trim() || (isProduction ? 'https://vendor-apk-dmc9.vercel.app' : ''),
+  vendorOrigin,
 ].map(origin => origin.replace(/\/+$/, '')).filter(Boolean);
 if (!isProduction) {
   webOrigins.push('http://localhost:8081', 'http://127.0.0.1:8081', 'http://localhost:19006', 'http://localhost:5174', 'http://localhost:5175');
@@ -24,6 +25,7 @@ export const config = {
   port: Number(process.env.PORT || 4000),
   mongodbUri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/village_commerce?replicaSet=rs0',
   webOrigins,
+  vendorOrigin,
   trustProxyHops: Number(process.env.TRUST_PROXY_HOPS || 0),
   jwtSecret: requireSecret('JWT_SECRET', `dev-jwt-${randomBytes(16).toString('hex')}`),
   riderHandoverSecret: process.env.RIDER_HANDOVER_SECRET?.trim() || requireSecret('JWT_SECRET', `dev-handover-${randomBytes(32).toString('hex')}`),

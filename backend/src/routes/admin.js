@@ -1,7 +1,12 @@
 import { Router } from 'express';
+import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { ApiError, canonicalRiderPhone, MAX_RADIUS } from '../domain.js';
+import { ApiError, canonicalRiderPhone, distanceMetres, MAX_RADIUS, riderPhoneAliases } from '../domain.js';
+import { config } from '../config.js';
+import { runInTransaction } from '../db.js';
 import { assertStoreScope, hashPassword, requireAuth, requireRole, validate } from '../lib/auth.js';
+import { dateRange, indiaDateRange, objectId, pinCode } from '../lib/vendorInput.js';
+import { generateVendorSettlement } from '../services/vendorSettlement.js';
 import {
   BusinessSettings,
   Category,
@@ -39,6 +44,7 @@ export function createAdminRouter({ getIo }) {
     name: z.string().min(1).max(120),
     district: z.string().max(120).optional().default(''),
     state: z.string().max(120).optional().default(''),
+    pinCode: pinCode.optional(),
     coordinates: coordsSchema,
     active: z.boolean().optional().default(true),
   });
@@ -49,6 +55,7 @@ export function createAdminRouter({ getIo }) {
         name: req.body.name,
         district: req.body.district,
         state: req.body.state,
+        pinCode: req.body.pinCode,
         center: { type: 'Point', coordinates: req.body.coordinates },
         active: req.body.active,
       });
@@ -88,6 +95,7 @@ export function createAdminRouter({ getIo }) {
     contactName: z.string().max(120).optional().default(''),
     phone: z.string().min(10).max(20),
     email: z.string().email().optional().or(z.literal('')).default(''),
+    commissionPercent: z.number().min(0).max(100).optional(),
     active: z.boolean().optional().default(true),
   });
 
@@ -783,72 +791,71 @@ export function createAdminRouter({ getIo }) {
     } catch (err) { next(err); }
   });
 
-  router.post('/vendor-registrations/:id/approve', requireRole('admin'), async (req, res, next) => {
-    try {
-      const reg = await VendorRegistration.findById(req.params.id);
+  router.post('/vendor-registrations/:id/approve', requireRole('admin'), validate(z.object({
+    villageId: objectId.optional(), email: z.string().trim().toLowerCase().email().optional(),
+  })), async (req, res) => {
+    const result = await runInTransaction(async session => {
+      const reg = await VendorRegistration.findById(req.params.id).select('+passwordHash').session(session);
       if (!reg) throw new ApiError(404, 'NOT_FOUND', 'Registration not found.');
-      if (reg.status === 'approved') return res.json({ ok: true, registration: reg });
+      if (reg.status === 'approved') return { vendorId: reg.approvedVendorId };
+      if (reg.status !== 'pending') throw new ApiError(409, 'REGISTRATION_CLOSED', 'This application is closed.');
 
-      const vendor = await Vendor.create({
-        name: reg.shopName,
-        contactName: reg.ownerName,
-        phone: reg.phone,
-        email: reg.email,
-        registrationStatus: 'approved',
-        bankDetails: reg.bankDetails,
-      });
-
-      const firstVillage = await Village.findOne({ active: true }).lean();
-      let store = null;
-      if (firstVillage) {
-        const coords = reg.coordinates?.length === 2 ? reg.coordinates : firstVillage.center.coordinates;
-        store = await Store.create({
-          village: firstVillage._id,
-          vendor: vendor._id,
-          name: reg.shopName,
-          location: { type: 'Point', coordinates: coords },
-          radiusMetres: 3000,
-        });
+      const email = z.string().email().safeParse(reg.email).success ? reg.email : req.body.email;
+      if (!z.string().email().safeParse(email).success) throw new ApiError(400, 'EMAIL_REQUIRED', 'A valid vendor email is required.');
+      const village = await Village.findOne({ _id: req.body.villageId || reg.village, active: true }).session(session);
+      if (!village) throw new ApiError(400, 'VILLAGE_REQUIRED', 'Choose the correct active village.');
+      const shopCoords = reg.coordinates?.length === 2 ? reg.coordinates : village.center.coordinates;
+      if (distanceMetres(shopCoords, village.center.coordinates) > MAX_RADIUS) {
+        throw new ApiError(400, 'VILLAGE_MISMATCH', 'The shop coordinates are outside the selected village.');
+      }
+      const identity = { $or: [{ email }, { phone: { $in: riderPhoneAliases(reg.phone) } }] };
+      if (await User.exists(identity).session(session)) {
+        throw new ApiError(409, 'ACCOUNT_EXISTS', 'The vendor email or phone is already tied to another account.');
       }
 
-      const user = await User.findOneAndUpdate(
-        { phone: reg.phone },
-        {
-          $set: {
-            role: 'vendor',
-            name: reg.ownerName,
-            ...(reg.email ? { email: reg.email } : {}),
-            vendorId: vendor._id,
-            ...(store ? { storeIds: [store._id] } : {}),
-            active: true,
-          },
-          $setOnInsert: {
-            passwordHash: hashPassword(req.body?.defaultPassword || 'VendorPass123!'),
-          },
-        },
-        { upsert: true, new: true },
-      );
+      const [vendor] = await Vendor.create([{ name: reg.shopName, contactName: reg.ownerName, phone: reg.phone,
+        email, registrationStatus: 'approved', bankDetails: reg.bankDetails }], { session });
+      const [store] = await Store.create([{ village: village._id, vendor: vendor._id, name: reg.shopName,
+        location: { type: 'Point', coordinates: shopCoords }, radiusMetres: MAX_RADIUS }], { session });
+      const [user] = await User.create([{ role: 'vendor', name: reg.ownerName, phone: reg.phone, email,
+        vendorId: vendor._id, storeIds: [store._id], passwordHash: reg.passwordHash }], { session });
 
       vendor.ownerId = user._id;
-      await vendor.save();
-
+      await vendor.save({ session });
       reg.status = 'approved';
+      reg.email = email;
+      reg.village = village._id;
+      reg.villageName = village.name;
       reg.approvedVendorId = vendor._id;
       reg.approvedUserId = user._id;
-      await reg.save();
+      reg.passwordHash = undefined;
+      await reg.save({ session });
 
-      res.json({ ok: true, registration: reg, vendor, store });
-    } catch (err) { next(err); }
+      return { vendorId: vendor._id, storeId: store._id };
+    });
+    res.json({ ok: true, ...result });
   });
 
-  router.post('/vendor-registrations/:id/reject', requireRole('admin'), async (req, res, next) => {
+  router.post('/vendors/:id/password-reset', requireRole('admin'), async (req, res) => {
+    const token = randomBytes(32).toString('hex');
+    const vendorResetExpiresAt = new Date(Date.now() + 60 * 60_000);
+    const user = await User.findOneAndUpdate({ vendorId: req.params.id, role: 'vendor', active: true }, {
+      $set: { vendorResetHash: createHash('sha256').update(token).digest('hex'), vendorResetExpiresAt },
+    });
+    if (!user) throw new ApiError(404, 'VENDOR_ACCOUNT_NOT_FOUND', 'No active sign-in account for this vendor.');
+    const link = new URL(config.vendorOrigin);
+    link.hash = 'reset=' + token;
+    res.set('Cache-Control', 'no-store').json({ resetUrl: link.toString(), expiresAt: vendorResetExpiresAt });
+  });
+
+  router.post('/vendor-registrations/:id/reject', requireRole('admin'), validate(z.object({ reason: z.string().trim().min(1).max(400) })), async (req, res, next) => {
     try {
-      const reg = await VendorRegistration.findByIdAndUpdate(
-        req.params.id,
-        { status: 'rejected', rejectionReason: req.body?.reason || 'Rejected by admin' },
-        { new: true },
+      const reg = await VendorRegistration.findOneAndUpdate(
+        { _id: req.params.id, status: 'pending' },
+        { $set: { status: 'rejected', rejectionReason: req.body.reason }, $unset: { passwordHash: 1 } },
+        { returnDocument: 'after' },
       );
-      if (!reg) throw new ApiError(404, 'NOT_FOUND', 'Registration not found.');
+      if (!reg) throw new ApiError(409, 'REGISTRATION_CLOSED', 'No pending application was found.');
       res.json({ ok: true, registration: reg });
     } catch (err) { next(err); }
   });
@@ -885,7 +892,7 @@ export function createAdminRouter({ getIo }) {
 
       await Inventory.findOneAndUpdate(
         { store: request.storeId, product: product._id },
-        { $setOnInsert: { availableQty: 20, pricePaise: p.pricePaise, mrpPaise: p.mrpPaise, active: true } },
+        { $setOnInsert: { availableQty: 0, pricePaise: p.pricePaise, mrpPaise: p.mrpPaise, active: true } },
         { upsert: true },
       );
 
@@ -926,14 +933,26 @@ export function createAdminRouter({ getIo }) {
     } catch (err) { next(err); }
   });
 
-  router.post('/settlements/:id/mark-paid', requireRole('admin'), async (req, res, next) => {
+  router.post('/settlements', requireRole('admin'), validate(z.object({ storeId: objectId, from: z.iso.date(), to: z.iso.date() })
+    .refine(({ from, to }) => dateRange.safeParse({ from, to }).success && Date.parse(to) - Date.parse(from) < 31 * 86_400_000,
+      'Select a period of up to 31 days.')), async (req, res) => {
+    const settlement = await generateVendorSettlement(req.body.storeId, indiaDateRange(req.body));
+    res.status(201).json({ settlement });
+  });
+
+  router.post('/settlements/:id/mark-paid', requireRole('admin'), validate(z.object({ transactionRef: z.string().trim().min(1).max(120) })), async (req, res, next) => {
     try {
-      const settlement = await Settlement.findByIdAndUpdate(
-        req.params.id,
-        { status: 'paid', paidAt: new Date(), transactionRef: req.body?.transactionRef || `TXN-${Date.now()}` },
-        { new: true },
+      const settlement = await Settlement.findOneAndUpdate(
+        { _id: req.params.id, status: { $ne: 'paid' } },
+        { status: 'paid', paidAt: new Date(), transactionRef: req.body.transactionRef },
+        { returnDocument: 'after' },
       );
-      if (!settlement) throw new ApiError(404, 'NOT_FOUND', 'Settlement not found.');
+      if (!settlement) {
+        const existing = await Settlement.findById(req.params.id);
+        if (!existing) throw new ApiError(404, 'NOT_FOUND', 'Settlement not found.');
+        if (existing.transactionRef === req.body.transactionRef) return res.json({ ok: true, settlement: existing });
+        throw new ApiError(409, 'SETTLEMENT_PAID', 'This settlement is already marked paid.');
+      }
       res.json({ ok: true, settlement });
     } catch (err) { next(err); }
   });

@@ -6,7 +6,7 @@ import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { createApp } from '../src/app.js';
 import { config } from '../src/config.js';
 import { connectDb, disconnectDb } from '../src/db.js';
-import { hashPassword } from '../src/lib/auth.js';
+import { hashPassword, signJwt } from '../src/lib/auth.js';
 import { createRealtimeServer } from '../src/lib/realtime.js';
 import { dispatchNotification } from '../src/lib/push.js';
 import { DeliveryAssignment } from '../src/models/delivery.js';
@@ -635,4 +635,91 @@ test('End-to-end flows: auth, store scope, serviceability, concurrent checkout, 
   assert.equal((await DeliveryAssignment.findById(pendingOffer.data.assignment.id)).state, 'withdrawn');
   assert.equal((await Order.findById(lastOrderId)).riderAssignment, null);
   assert.equal((await offerLastOrder()).data.error.code, 'NO_RIDER');
+});
+
+test('Vendor onboarding, stock validation, dated orders, and COD statements', async () => {
+  const admin = await User.create({ email: 'vendor-operations@example.test', role: 'admin' });
+  const adminToken = signJwt({ sub: admin.id, role: 'admin' });
+  const operate = (path, body, method = 'POST') => api(path, { method, body, token: adminToken });
+  const centre = { type: 'Point', coordinates: [77.5, 17.4] };
+  const village = await Village.create({ name: 'Vendor test village', pinCode: '500001', center: centre });
+  const location = await api('/vendor/registration-location', { method: 'POST', body: { coordinates: centre.coordinates } });
+  assert.equal(location.status, 200, JSON.stringify(location.data));
+  assert.equal(location.data.village._id, village.id);
+  assert.equal(location.data.village.pinCode, '500001');
+  assert.equal((await api('/vendor/registration-location', { method: 'POST', body: { coordinates: [0, 0] } })).status, 404);
+
+  const credentials = { email: 'vendor-flow@example.test', password: 'VendorTestOnly987!' };
+  const registration = { ...credentials, ownerName: 'Test vendor', phone: '9876501234', shopName: 'Test shop',
+    shopAddress: 'First Street', villageId: village.id, coordinates: centre.coordinates, pinCode: '500001' };
+  const register = body => api('/vendor/register', { method: 'POST', body });
+  assert.equal((await register({ ...registration, phone: 'abc', email: 'bad', pinCode: 'xyz' })).status, 400);
+  const application = await register(registration);
+  assert.equal(application.status, 201, JSON.stringify(application.data));
+  assert.equal((await register({ ...registration, email: 'another-vendor@example.test', phone: '+91 9876501234' })).status, 409);
+  const login = body => api('/auth/vendor/login', { method: 'POST', body });
+  assert.equal((await login(credentials)).status, 401);
+  const approval = await operate(`/admin/vendor-registrations/${application.data.registrationId}/approve`, {});
+  assert.equal(approval.status, 200, JSON.stringify(approval.data));
+  const { storeId, vendorId } = approval.data;
+  assert.equal(String((await Store.findById(storeId)).village), village.id);
+  const session = await login(credentials);
+  assert.equal(session.status, 200, JSON.stringify(session.data));
+  let token = session.data.token;
+  const shop = (path, method = 'GET', body) => api(`/vendor${path}`, { method, body, token });
+  const resetting = await operate(`/admin/vendors/${vendorId}/password-reset`);
+  assert.equal(resetting.status, 200);
+  const resetToken = new URLSearchParams(new URL(resetting.data.resetUrl).hash.slice(1)).get('reset');
+  const reset = () => api('/auth/vendor/reset-password', { method: 'POST', body: { token: resetToken, password: 'VendorNewPassword987!' } });
+  assert.equal((await reset()).status, 200);
+  assert.equal((await reset()).status, 400);
+  assert.equal((await shop('/profile')).status, 401);
+  assert.equal((await login(credentials)).status, 401);
+  const newLogin = await login({ ...credentials, password: 'VendorNewPassword987!' });
+  assert.equal(newLogin.status, 200);
+  token = newLogin.data.token;
+
+  const product = await Product.create({ name: 'Vendor test rice', sku: 'VENDOR-TEST', pricePaise: 1000, mrpPaise: 1200 });
+  const stock = `/store/${storeId}/inventory`;
+  assert.equal((await shop(stock, 'POST', { productId: product.id, availableQty: -1, pricePaise: -1 })).status, 400);
+  assert.equal((await shop(stock, 'POST', { productId: product.id, availableQty: 3, pricePaise: 1000 })).status, 201);
+  assert.equal((await shop(stock, 'POST', { productId: product.id, availableQty: 9, pricePaise: 1000 })).status, 409);
+  for (const invalid of [{ availableQty: -1 }, { availableQty: 2.5 }, { active: 'false' }]) {
+    assert.equal((await shop(`${stock}/${product.id}`, 'PUT', invalid)).status, 400);
+  }
+  assert.equal((await shop(stock, 'PUT', { updates: [{ productId: product.id, availableQty: -1 }] })).status, 400);
+  assert.equal((await shop(stock, 'PUT', { updates: [{ productId: product.id, availableQty: 7, expectedQty: 2 }] })).status, 409);
+  assert.equal((await shop(stock, 'PUT', { updates: [{ productId: product.id, availableQty: 7, expectedQty: 3 },
+    { productId: new mongoose.Types.ObjectId().toString(), availableQty: 5 }] })).status, 404);
+  assert.equal((await Inventory.findOne({ store: storeId, product: product.id })).availableQty, 3);
+  assert.equal((await shop(stock, 'PUT', { updates: [{ productId: product.id, availableQty: 7, expectedQty: 3 }] })).status, 200);
+  assert.equal((await shop(stock + '?q=VENDOR-TEST')).data.total, 1);
+  assert.equal((await shop(`/store/${storeId}`, 'PATCH', { hours: [{ weekday: 9, start: -10, end: 1500 }] })).status, 400);
+  assert.equal((await shop('/products/request', 'POST', { storeId, product: { name: 'Test', category: 'staples', unit: '1 kg', pricePaise: 200, mrpPaise: 100 } })).status, 400);
+
+  await operate(`/admin/vendors/${vendorId}`, { commissionPercent: 20 }, 'PATCH');
+  const deliveredAt = new Date('2026-01-05T08:00:00Z');
+  for (const [index, orderNumber] of ['VENDOR-ORDER-A', 'VENDOR-ORDER-B'].entries()) {
+    await Order.create({ customer: admin.id, store: storeId, village: village.id, orderNumber, idempotencyKey: orderNumber,
+      requestHash: orderNumber, status: 'delivered', paymentMethod: 'cod', paymentStatus: 'paid', deliveredAt, createdAt: deliveredAt,
+      items: [], pricing: { subtotalPaise: 1000, mrpPaise: 1000, discountPaise: 100, deliveryPaise: 50, totalPaise: 950 },
+      codCollection: { collectedAt: deliveredAt, amountPaise: 950, receiptRef: `RECEIPT-${index}` } });
+  }
+  assert.equal((await shop('/orders?page=0')).status, 400);
+  const filtered = await shop('/orders?q=ORDER-A&from=2026-01-05&to=2026-01-05');
+  assert.equal(filtered.data.total, 1);
+  assert.equal((await shop('/orders?page=2&limit=1')).data.items.length, 1);
+  assert.equal((await shop('/earnings?from=2026-01-05&to=2026-01-05')).data.platformCommissionPaise, 360);
+  const period = { storeId, from: '2026-01-05', to: '2026-01-05' };
+  const statement = await operate('/admin/settlements', period);
+  assert.equal(statement.status, 201, JSON.stringify(statement.data));
+  assert.equal(statement.data.settlement.cashCollectedPaise, 1900);
+  assert.equal(statement.data.settlement.netEarningsPaise, 1440);
+  assert.equal((await operate('/admin/settlements', period)).status, 409);
+  const payout = `/admin/settlements/${statement.data.settlement._id}/mark-paid`;
+  assert.equal((await operate(payout, {})).status, 400);
+  assert.equal((await operate(payout, { transactionRef: 'PAYOUT-123' })).status, 200);
+  const history = await shop('/settlements');
+  assert.equal(history.data.items[0].status, 'paid');
+  assert.equal(history.data.items[0].statementOrders.length, 2);
 });

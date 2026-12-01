@@ -4,7 +4,11 @@
  * Identity is always derived from the JWT, never trusted from the request body.
  */
 import { Router } from 'express';
+import { z } from 'zod';
 import { assertVendorScope, hashPassword, requireAuth, requireRole, validate } from '../lib/auth.js';
+import { runInTransaction } from '../db.js';
+import { coordinates, dateRange, escapeSearch, indiaDateRange, objectId, orderFilters, pagination, productRequest, registration,
+  stockAdd, stockBatch, stockEdit, storeEdit } from '../lib/vendorInput.js';
 import {
   Inventory,
   InventoryLog,
@@ -17,8 +21,10 @@ import {
   User,
   Vendor,
   VendorRegistration,
+  Village,
 } from '../models/index.js';
-import { ApiError } from '../domain.js';
+import { ApiError, distanceMetres, MAX_RADIUS, riderPhoneAliases } from '../domain.js';
+import { codStatementRows, sumCodRows } from '../services/vendorSettlement.js';
 import { viewHandoverCode } from '../services/delivery.js';
 import { transitionOrder } from '../services/orderService.js';
 
@@ -26,13 +32,33 @@ export function createVendorRouter({ getIo = () => null } = {}) {
   const router = Router();
 
   /* ─────────── PUBLIC: Vendor self-registration ─────────── */
-  router.post('/register', async (req, res, next) => {
+  router.get('/registration-villages', async (_req, res) => {
+    const items = await Village.find({ active: true }).select('name district pinCode').sort({ name: 1 }).lean();
+    res.json({ items });
+  });
+
+  router.post('/registration-location', validate(z.object({ coordinates })), async (req, res) => {
+    const near = await Village.findOne({ active: true, center: { $near: {
+      $geometry: { type: 'Point', coordinates: req.body.coordinates }, $maxDistance: MAX_RADIUS,
+    } } }).select('name district state pinCode').lean();
+    if (!near) throw new ApiError(404, 'VILLAGE_NOT_FOUND', 'No supported village was found nearby. Select your village manually.');
+    res.json({ village: near });
+  });
+
+  router.post('/register', validate(registration), async (req, res, next) => {
     try {
-      const { ownerName, phone, email, shopName, shopCategory, shopAddress, villageName, pinCode, coordinates, bankDetails } = req.body;
-      if (!ownerName || !phone || !shopName) throw new ApiError(400, 'VALIDATION_ERROR', 'ownerName, phone, shopName required.');
-      const existing = await VendorRegistration.findOne({ phone }).lean();
-      if (existing) throw new ApiError(409, 'DUPLICATE_RESOURCE', 'A registration with this phone already exists.');
-      const reg = await VendorRegistration.create({ ownerName, phone, email, shopName, shopCategory, shopAddress, villageName, pinCode, coordinates: coordinates || [], bankDetails: bankDetails || {} });
+      const { villageId, password, ...input } = req.body;
+      const village = await Village.findOne({ _id: villageId, active: true }).lean();
+      if (!village) throw new ApiError(400, 'VILLAGE_NOT_FOUND', 'Select an active village.');
+      if (input.coordinates && distanceMetres(input.coordinates, village.center.coordinates) > MAX_RADIUS) {
+        throw new ApiError(400, 'VILLAGE_MISMATCH', 'The detected location is outside the selected village area.');
+      }
+      const identity = { $or: [{ phone: { $in: riderPhoneAliases(input.phone) } }, { email: input.email }] };
+      if (await VendorRegistration.exists(identity) || await User.exists(identity)) {
+        throw new ApiError(409, 'DUPLICATE_RESOURCE', 'This email or mobile number is already in use.');
+      }
+      const reg = await VendorRegistration.create({ ...input, village: village._id, villageName: village.name,
+        pinCode: input.pinCode || village.pinCode, identityPhone: input.phone, identityEmail: input.email, passwordHash: hashPassword(password) });
       res.status(201).json({ ok: true, registrationId: reg._id, status: reg.status });
     } catch (err) { next(err); }
   });
@@ -86,11 +112,12 @@ export function createVendorRouter({ getIo = () => null } = {}) {
   });
 
   /* ─────────── Catalogue search (read-only) ─────────── */
-  router.get('/catalogue', async (req, res, next) => {
+  router.get('/catalogue', validate(pagination(20), 'query'), async (_req, res, next) => {
     try {
-      const { q = '', page = 1, limit = 20 } = req.query;
-      const skip = (Number(page) - 1) * Math.min(Number(limit), 50);
-      const qFilter = q ? { $or: [{ name: { $regex: q, $options: 'i' } }, { nameTe: { $regex: q, $options: 'i' } }, { aliases: { $elemMatch: { $regex: q, $options: 'i' } } }, { sku: { $regex: q, $options: 'i' } }] } : {};
+      const { q, page, limit } = res.locals.validatedQuery;
+      const skip = (page - 1) * limit;
+      const search = new RegExp(escapeSearch(q), 'i');
+      const qFilter = q ? { $or: [{ name: search }, { nameTe: search }, { aliases: search }, { sku: search }] } : {};
       const [items, total] = await Promise.all([
         Product.find({ ...qFilter, active: true }).sort({ name: 1 }).skip(skip).limit(Number(limit)).lean(),
         Product.countDocuments({ ...qFilter, active: true }),
@@ -100,76 +127,57 @@ export function createVendorRouter({ getIo = () => null } = {}) {
   });
 
   /* ─────────── Store inventory ─────────── */
-  router.get('/store/:storeId/inventory', async (req, res, next) => {
+  router.get('/store/:storeId/inventory', validate(pagination(50), 'query'), async (req, res, next) => {
     try {
       assertVendorScope(req.user, req.params.storeId);
-      const { page = 1, limit = 50 } = req.query;
-      const skip = (Number(page) - 1) * Math.min(Number(limit), 100);
+      const { q, page, limit } = res.locals.validatedQuery;
+      const skip = (page - 1) * limit;
+      const filter = { store: req.params.storeId };
+      if (q) {
+        const search = new RegExp(escapeSearch(q), 'i');
+        filter.product = { $in: await Product.distinct('_id', { $or: [{ name: search }, { nameTe: search }, { sku: search }] }) };
+      }
       const [items, total] = await Promise.all([
-        Inventory.find({ store: req.params.storeId }).populate('product', 'name nameTe sku imageUrl unit category').sort({ updatedAt: -1 }).skip(skip).limit(Number(limit)).lean(),
-        Inventory.countDocuments({ store: req.params.storeId }),
+        Inventory.find(filter).populate('product', 'name nameTe sku imageUrl unit category pricePaise mrpPaise').sort({ updatedAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
+        Inventory.countDocuments(filter),
       ]);
       res.json({ items, total, page: Number(page) });
     } catch (err) { next(err); }
   });
 
   /* Add existing catalogue product to vendor's store */
-  router.post('/store/:storeId/inventory', async (req, res, next) => {
+  router.post('/store/:storeId/inventory', validate(stockAdd), async (req, res, next) => {
     try {
       assertVendorScope(req.user, req.params.storeId);
       const { productId, pricePaise, mrpPaise, availableQty = 0 } = req.body;
-      if (!productId || !pricePaise) throw new ApiError(400, 'VALIDATION_ERROR', 'productId and pricePaise required.');
-      const product = await Product.findById(productId).lean();
+      const product = await Product.findOne({ _id: productId, active: true }).lean();
       if (!product) throw new ApiError(404, 'NOT_FOUND', 'Product not found.');
+      const mrp = mrpPaise ?? product.mrpPaise;
+      if (pricePaise > mrp) throw new ApiError(400, 'VALIDATION_ERROR', 'Selling price must not exceed MRP.');
       const inv = await Inventory.findOneAndUpdate(
         { store: req.params.storeId, product: productId },
-        { $set: { pricePaise, mrpPaise: mrpPaise || product.mrpPaise, active: true }, $setOnInsert: { availableQty } },
-        { upsert: true, new: true }
+        { $setOnInsert: { pricePaise, mrpPaise: mrp, active: true, availableQty } },
+        { upsert: true, returnDocument: 'after', runValidators: true, includeResultMetadata: true }
       );
-      res.status(201).json({ ok: true, inventory: inv });
+      if (inv.lastErrorObject?.updatedExisting) throw new ApiError(409, 'INVENTORY_EXISTS', 'This product is already in inventory. Edit it there.');
+      res.status(201).json({ ok: true, inventory: inv.value });
     } catch (err) { next(err); }
   });
 
-  /* Update stock / price for a single inventory row */
-  router.put('/store/:storeId/inventory/:productId', async (req, res, next) => {
-    try {
-      assertVendorScope(req.user, req.params.storeId);
-      const { availableQty, pricePaise, mrpPaise, active } = req.body;
-      const inv = await Inventory.findOne({ store: req.params.storeId, product: req.params.productId });
-      if (!inv) throw new ApiError(404, 'NOT_FOUND', 'Inventory row not found.');
-      const before = inv.availableQty;
-      if (availableQty !== undefined) inv.availableQty = Number(availableQty);
-      if (pricePaise !== undefined) inv.pricePaise = Number(pricePaise);
-      if (mrpPaise !== undefined) inv.mrpPaise = Number(mrpPaise);
-      if (active !== undefined) inv.active = Boolean(active);
-      await inv.save();
-      // Log the change
-      if (availableQty !== undefined && Number(availableQty) !== before) {
-        await InventoryLog.create({ store: req.params.storeId, product: req.params.productId, changeType: 'adjustment', quantityBefore: before, quantityChange: Number(availableQty) - before, quantityAfter: Number(availableQty), reason: req.body.reason || 'vendor update', actorId: req.user.id });
-      }
-      res.json({ ok: true, inventory: inv });
-    } catch (err) { next(err); }
+  router.put('/store/:storeId/inventory/:productId', validate(stockEdit), async (req, res) => {
+    const [inventory] = await writeStock(req, [{ ...req.body, productId: req.params.productId }]);
+    res.json({ ok: true, inventory });
   });
 
-  /* Bulk inventory update */
-  router.put('/store/:storeId/inventory', async (req, res, next) => {
-    try {
-      assertVendorScope(req.user, req.params.storeId);
-      const { updates } = req.body; // [{productId, availableQty, pricePaise}]
-      if (!Array.isArray(updates) || !updates.length) throw new ApiError(400, 'VALIDATION_ERROR', 'updates array required.');
-      const results = await Promise.all(updates.map(async ({ productId, availableQty, pricePaise, mrpPaise }) => {
-        const inv = await Inventory.findOneAndUpdate({ store: req.params.storeId, product: productId }, { $set: { ...(availableQty !== undefined && { availableQty }), ...(pricePaise !== undefined && { pricePaise }), ...(mrpPaise !== undefined && { mrpPaise }) } }, { new: true });
-        return inv;
-      }));
-      res.json({ ok: true, updated: results.filter(Boolean).length });
-    } catch (err) { next(err); }
+  router.put('/store/:storeId/inventory', validate(stockBatch), async (req, res) => {
+    const rows = await writeStock(req, req.body.updates);
+    res.json({ ok: true, updated: rows.length });
   });
 
   /* ─────────── New product requests ─────────── */
-  router.post('/products/request', async (req, res, next) => {
+  router.post('/products/request', validate(productRequest), async (req, res, next) => {
     try {
       const { storeId, product } = req.body;
-      if (!storeId || !product?.name || !product?.mrpPaise || !product?.pricePaise) throw new ApiError(400, 'VALIDATION_ERROR', 'storeId and product.name, mrpPaise, pricePaise required.');
       assertVendorScope(req.user, storeId);
       // Find vendor id from storeId
       const store = await Store.findById(storeId).lean();
@@ -189,14 +197,15 @@ export function createVendorRouter({ getIo = () => null } = {}) {
   });
 
   /* ─────────── Orders ─────────── */
-  router.get('/orders', async (req, res, next) => {
+  router.get('/orders', validate(orderFilters, 'query'), async (req, res, next) => {
     try {
       const storeIds = await getVendorStores(req.user);
-      const { status, page = 1, limit = 20 } = req.query;
-      const skip = (Number(page) - 1) * Math.min(Number(limit), 100);
-      const filter = { ...(storeIds ? { store: { $in: storeIds } } : {}), ...(status ? { status } : {}) };
+      const { status, q, page, limit, from, to } = res.locals.validatedQuery;
+      const skip = (page - 1) * limit;
+      const filter = { ...(storeIds ? { store: { $in: storeIds } } : {}), ...(status && { status }),
+        ...(q && { orderNumber: new RegExp(escapeSearch(q), 'i') }), ...((from || to) && { createdAt: indiaDateRange({ from, to }) }) };
       const [orders, total] = await Promise.all([
-        Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(Number(limit))
+        Order.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit)
           .populate('store', 'name').populate('rider', 'name').populate('riderAssignment', 'state').lean(),
         Order.countDocuments(filter),
       ]);
@@ -241,17 +250,10 @@ export function createVendorRouter({ getIo = () => null } = {}) {
     } catch (err) { next(err); }
   });
 
-  router.patch('/store/:storeId', async (req, res, next) => {
+  router.patch('/store/:storeId', validate(storeEdit), async (req, res, next) => {
     try {
       assertVendorScope(req.user, req.params.storeId);
-      const { name, description, hours, deliveryPolicy, active, temporaryClosure } = req.body;
-      // Vendors cannot change location or radiusMetres
-      const updates = {};
-      if (name !== undefined) updates.name = name;
-      if (hours !== undefined) updates.hours = hours;
-      if (deliveryPolicy !== undefined) updates.deliveryPolicy = deliveryPolicy;
-      if (active !== undefined) updates.active = active;
-      const store = await Store.findByIdAndUpdate(req.params.storeId, { $set: updates }, { new: true });
+      const store = await Store.findByIdAndUpdate(req.params.storeId, { $set: req.body }, { returnDocument: 'after', runValidators: true });
       if (!store) throw new ApiError(404, 'NOT_FOUND', 'Store not found.');
       res.json({ ok: true, store });
     } catch (err) { next(err); }
@@ -270,20 +272,14 @@ export function createVendorRouter({ getIo = () => null } = {}) {
   });
 
   /* ─────────── Earnings & Settlements ─────────── */
-  router.get('/earnings', async (req, res, next) => {
+  router.get('/earnings', validate(dateRange, 'query'), async (req, res, next) => {
     try {
       const storeIds = await getVendorStores(req.user);
-      const { from, to } = req.query;
-      const dateFilter = {};
-      if (from) dateFilter.$gte = new Date(from);
-      if (to) dateFilter.$lte = new Date(to);
-      const orderFilter = { ...(storeIds ? { store: { $in: storeIds } } : {}), status: 'delivered', ...(Object.keys(dateFilter).length ? { deliveredAt: dateFilter } : {}) };
-      const orders = await Order.find(orderFilter).lean();
-      const gross = orders.reduce((s, o) => s + (o.pricing?.subtotalPaise || 0), 0);
-      const delivery = orders.reduce((s, o) => s + (o.pricing?.deliveryPaise || 0), 0);
-      const discount = orders.reduce((s, o) => s + (o.pricing?.discountPaise || 0), 0);
-      const commission = Math.round(gross * 0.10);
-      res.json({ grossSalesPaise: gross, deliveryPaise: delivery, discountPaise: discount, platformCommissionPaise: commission, netEarningsPaise: gross - commission, orderCount: orders.length });
+      const { from, to } = res.locals.validatedQuery;
+      const rows = await codStatementRows({ ...(storeIds && { store: { $in: storeIds } }),
+        ...((from || to) && { deliveredAt: indiaDateRange({ from, to }) }) });
+      const totals = sumCodRows(rows);
+      res.json({ ...totals, discountPaise: totals.vendorDiscountPaise, orderCount: rows.length });
     } catch (err) { next(err); }
   });
 
@@ -291,7 +287,7 @@ export function createVendorRouter({ getIo = () => null } = {}) {
     try {
       const storeIds = await getVendorStores(req.user);
       const filter = storeIds ? { store: { $in: storeIds } } : {};
-      const items = await Settlement.find(filter).sort({ createdAt: -1 }).lean();
+      const items = await Settlement.find(filter).populate('store', 'name').sort({ createdAt: -1 }).lean();
       res.json({ items });
     } catch (err) { next(err); }
   });
@@ -316,4 +312,33 @@ export function createVendorRouter({ getIo = () => null } = {}) {
   });
 
   return router;
+}
+
+async function writeStock(req, updates) {
+  const { storeId } = req.params;
+  assertVendorScope(req.user, storeId);
+  return runInTransaction(async session => {
+    const rows = [];
+    for (const { productId, expectedQty, reason, ...changes } of updates) {
+      const inv = await Inventory.findOne({ store: storeId, product: productId }).populate('product', 'name pricePaise mrpPaise').session(session);
+      if (!inv?.product) throw new ApiError(404, 'NOT_FOUND', 'An inventory row no longer exists.', { productId });
+      const before = inv.availableQty;
+      if (expectedQty !== undefined && expectedQty !== before) {
+        throw new ApiError(409, 'STOCK_CHANGED', `${inv.product.name} stock changed. Refresh and try again.`, { productId });
+      }
+      const price = changes.pricePaise ?? inv.pricePaise ?? inv.product.pricePaise;
+      const mrp = changes.mrpPaise ?? inv.mrpPaise ?? inv.product.mrpPaise;
+      if ((changes.pricePaise !== undefined || changes.mrpPaise !== undefined) && price > mrp) {
+        throw new ApiError(400, 'VALIDATION_ERROR', `${inv.product.name} selling price must not exceed MRP.`, { productId });
+      }
+      inv.set(changes);
+      await inv.save({ session });
+      if (inv.availableQty !== before) {
+        await InventoryLog.create([{ store: storeId, product: productId, changeType: 'adjustment', quantityBefore: before,
+          quantityChange: inv.availableQty - before, quantityAfter: inv.availableQty, reason: reason || 'vendor update', actorId: req.user.id }], { session });
+      }
+      rows.push(inv);
+    }
+    return rows;
+  });
 }

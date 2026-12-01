@@ -64,6 +64,7 @@ export function createApp({ getIo = () => null, prepareDb } = {}) {
   });
 
   app.use('/api/v1/auth', authLimiter, authRouter);
+  app.post(['/api/v1/vendor/register', '/api/v1/vendor/registration-location'], authLimiter);
   app.use(['/api/v1/rider/auth/login', '/api/v1/rider/auth/register', '/api/v1/rider/auth/refresh'], authLimiter);
   app.use('/api/v1/rider', createRiderRouter({ getIo }));
   app.use('/api/v1/admin/delivery', createDeliveryAdminRouter({ getIo }));

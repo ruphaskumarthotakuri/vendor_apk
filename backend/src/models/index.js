@@ -22,6 +22,9 @@ const userSchema = new Schema({
   email: { type: String, trim: true, lowercase: true, sparse: true, unique: true },
   phone: { type: String, trim: true, sparse: true, unique: true },
   passwordHash: { type: String, select: false },
+  vendorPasswordVersion: { type: Number, default: 0 },
+  vendorResetHash: { type: String, select: false },
+  vendorResetExpiresAt: { type: Date, select: false },
   storeIds: [{ type: Schema.Types.ObjectId, ref: 'Store' }],
   riderId: { type: Schema.Types.ObjectId, ref: 'Rider' },
   deviceTokens: [{
@@ -37,6 +40,7 @@ const villageSchema = new Schema({
   name: { type: String, required: true, trim: true },
   district: { type: String, trim: true, default: '' },
   state: { type: String, trim: true, default: '' },
+  pinCode: { type: String, trim: true, default: '' },
   center: { type: pointSchema, required: true },
   active: { type: Boolean, default: true },
 }, { timestamps: true });
@@ -234,6 +238,7 @@ const orderSchema = new Schema({
     note: String,
   }],
   deliveredAt: Date,
+  vendorSettlement: { type: Schema.Types.ObjectId, ref: 'Settlement', default: null },
   cancelledAt: Date,
   cancelReason: String,
   rating: {
@@ -354,10 +359,14 @@ const vendorRegistrationSchema = new Schema({
   ownerName: { type: String, required: true, trim: true },
   phone: { type: String, required: true, trim: true },
   email: { type: String, trim: true, lowercase: true, default: '' },
+  identityEmail: { type: String, unique: true, sparse: true, select: false },
+  identityPhone: { type: String, unique: true, sparse: true, select: false },
+  passwordHash: { type: String, select: false },
   shopName: { type: String, required: true, trim: true },
   shopCategory: { type: String, trim: true, default: 'grocery' },
   shopAddress: { type: String, trim: true, default: '' },
   villageName: { type: String, trim: true, default: '' },
+  village: { type: Schema.Types.ObjectId, ref: 'Village' },
   pinCode: { type: String, trim: true, default: '' },
   coordinates: { type: [Number], default: [] },
   bankDetails: {
@@ -417,6 +426,11 @@ const settlementSchema = new Schema({
   vendorDiscountPaise: { type: Number, default: 0 },
   platformCommissionPaise: { type: Number, default: 0 },
   refundDeductionsPaise: { type: Number, default: 0 },
+  cashCollectedPaise: { type: Number, default: 0 },
+  statementOrders: [{
+    _id: false, orderNumber: String, deliveredAt: Date, grossPaise: Number, cashPaise: Number,
+    discountPaise: Number, commissionPaise: Number, refundPaise: Number, netPaise: Number,
+  }],
   netEarningsPaise: { type: Number, default: 0 },
   status: { type: String, enum: ['pending', 'processing', 'paid'], default: 'pending', index: true },
   paidAt: { type: Date, default: null },

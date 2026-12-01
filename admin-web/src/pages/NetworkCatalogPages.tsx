@@ -11,11 +11,14 @@ export function VillagesVendorsStoresPage({ section }: { section: 'villages' | '
   // Form states
   const [vName, setVName] = useState('');
   const [vDistrict, setVDistrict] = useState('');
+  const [vPinCode, setVPinCode] = useState('');
   const [vLng, setVLng] = useState('79.1288');
   const [vLat, setVLat] = useState('18.4386');
 
   const [venName, setVenName] = useState('');
   const [venPhone, setVenPhone] = useState('');
+  const [pinEdits, setPinEdits] = useState<Record<string, string>>({});
+  const [commissionEdits, setCommissionEdits] = useState<Record<string, string>>({});
 
   const [sName, setSName] = useState('');
   const [sVillageId, setSVillageId] = useState('');
@@ -50,9 +53,9 @@ export function VillagesVendorsStoresPage({ section }: { section: 'villages' | '
     try {
       await api('/admin/villages', {
         method: 'POST',
-        body: JSON.stringify({ name: vName, district: vDistrict, coordinates: [Number(vLng), Number(vLat)] }),
+        body: JSON.stringify({ name: vName, district: vDistrict, pinCode: vPinCode, coordinates: [Number(vLng), Number(vLat)] }),
       });
-      setVName(''); setVDistrict('');
+      setVName(''); setVDistrict(''); setVPinCode('');
       setNotice('Village created.');
       await load();
     } catch (err: any) { setError(err.message); }
@@ -104,6 +107,15 @@ export function VillagesVendorsStoresPage({ section }: { section: 'villages' | '
     } catch (err: any) { setError(err.message); }
   }
 
+  async function updateSetting(path: string, value: { pinCode: string } | { commissionPercent: number }) {
+    setError(''); setNotice('');
+    try {
+      await api(path, { method: 'PATCH', body: JSON.stringify(value) });
+      setNotice('Settings updated.');
+      await load();
+    } catch (err: any) { setError(err.message); }
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {error && <div className="alert alert-error">{error}</div>}
@@ -114,19 +126,24 @@ export function VillagesVendorsStoresPage({ section }: { section: 'villages' | '
           <form className="card form-grid" onSubmit={createVillage}>
             <div className="field"><label>Village Name</label><input className="input" required value={vName} onChange={e => setVName(e.target.value)} /></div>
             <div className="field"><label>District</label><input className="input" value={vDistrict} onChange={e => setVDistrict(e.target.value)} /></div>
+            <div className="field"><label htmlFor="village-pin">PIN code</label><input id="village-pin" className="input" inputMode="numeric" pattern="[1-9][0-9]{5}" maxLength={6} value={vPinCode} onChange={e => setVPinCode(e.target.value)} /></div>
             <div className="field"><label>Center Lng</label><input className="input" value={vLng} onChange={e => setVLng(e.target.value)} /></div>
             <div className="field"><label>Center Lat</label><input className="input" value={vLat} onChange={e => setVLat(e.target.value)} /></div>
             <div className="field" style={{ justifyContent: 'end' }}><button className="btn btn-primary">Add Village</button></div>
           </form>
           <div className="card table-wrap">
             <table>
-              <thead><tr><th>Name</th><th>District</th><th>Coordinates</th><th>Status</th></tr></thead>
+              <thead><tr><th>Name</th><th>District</th><th>Coordinates</th><th>PIN code</th><th>Status</th></tr></thead>
               <tbody>
                 {villages.map(v => (
                   <tr key={v._id}>
                     <td><strong>{v.name}</strong></td>
                     <td>{v.district || '—'}</td>
                     <td>{v.center?.coordinates?.join(', ')}</td>
+                    <td><form className="row gap-sm" onSubmit={event => { event.preventDefault(); void updateSetting(`/admin/villages/${v._id}`, { pinCode: pinEdits[v._id] ?? v.pinCode ?? '' }); }}>
+                      <input className="input" aria-label={`PIN code for ${v.name}`} inputMode="numeric" pattern="[1-9][0-9]{5}" maxLength={6} value={pinEdits[v._id] ?? v.pinCode ?? ''} onChange={event => setPinEdits({ ...pinEdits, [v._id]: event.target.value })} />
+                      <button className="btn btn-secondary btn-sm" disabled={pinEdits[v._id] === undefined || pinEdits[v._id] === (v.pinCode || '')}>Save</button>
+                    </form></td>
                     <td><span className={statusBadgeClass(v.active ? 'delivered' : 'cancelled')}>{v.active ? 'Active' : 'Inactive'}</span></td>
                   </tr>
                 ))}
@@ -145,12 +162,16 @@ export function VillagesVendorsStoresPage({ section }: { section: 'villages' | '
           </form>
           <div className="card table-wrap">
             <table>
-              <thead><tr><th>Vendor</th><th>Phone</th><th>Status</th></tr></thead>
+              <thead><tr><th>Vendor</th><th>Phone</th><th>Commission (%)</th><th>Status</th></tr></thead>
               <tbody>
                 {vendors.map(v => (
                   <tr key={v._id}>
                     <td><strong>{v.name}</strong></td>
                     <td>{v.phone}</td>
+                    <td><form className="row gap-sm" onSubmit={event => { event.preventDefault(); void updateSetting(`/admin/vendors/${v._id}`, { commissionPercent: Number(commissionEdits[v._id]) }); }}>
+                      <input className="input" aria-label={`Commission for ${v.name}`} type="number" min={0} max={100} step="0.01" required value={commissionEdits[v._id] ?? String(v.commissionPercent ?? 10)} onChange={event => setCommissionEdits({ ...commissionEdits, [v._id]: event.target.value })} />
+                      <button className="btn btn-secondary btn-sm" disabled={commissionEdits[v._id] === undefined || Number(commissionEdits[v._id]) === (v.commissionPercent ?? 10)}>Save</button>
+                    </form></td>
                     <td><span className={statusBadgeClass(v.active ? 'delivered' : 'cancelled')}>{v.active ? 'Active' : 'Inactive'}</span></td>
                   </tr>
                 ))}

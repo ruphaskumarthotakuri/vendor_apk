@@ -69,6 +69,7 @@ export async function activeTokenUser(claims) {
   if (!claims?.sub) return null;
   const user = await User.findById(claims.sub).lean();
   if (!user?.active) return null;
+  if (user.role === 'vendor' && claims.pv !== (user.vendorPasswordVersion ?? 0)) return null;
   if (user.role === 'rider' && (!claims.sid || !await RiderSession.exists({
     _id: claims.sid, user: user._id, expiresAt: { $gt: new Date() },
   }))) return null;
