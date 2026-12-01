@@ -134,7 +134,6 @@ export function App() {
     socket.on('order:created', bump);
     socket.on('order:updated', bump);
     socket.on('order:payment_updated', bump);
-    socket.on('order:refund_updated', bump);
     return () => { socket.disconnect(); };
   }, [user]);
 

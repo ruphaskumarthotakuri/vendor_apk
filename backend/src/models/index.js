@@ -248,14 +248,9 @@ const paymentSchema = new Schema({
   order: { type: Schema.Types.ObjectId, ref: 'Order', required: true, index: true },
   customer: { type: Schema.Types.ObjectId, ref: 'User', required: true },
   method: { type: String, enum: ['cod', 'upi'], required: true },
-  provider: { type: String, enum: ['cod', 'razorpay'], required: true },
+  provider: { type: String, required: true },
   amountPaise: { type: Number, required: true },
   status: { type: String, enum: ['pending', 'authorized', 'captured', 'failed', 'refunded'], default: 'pending', index: true },
-  gatewayOrderId: { type: String, sparse: true, index: true },
-  gatewayPaymentId: { type: String, sparse: true, index: true },
-  reconciliationRequired: { type: Boolean, default: false },
-  lastReconciledAt: { type: Date, default: null },
-  failureReason: { type: String, default: '' },
 }, { timestamps: true });
 
 const refundSchema = new Schema({
@@ -265,21 +260,10 @@ const refundSchema = new Schema({
   reason: { type: String, default: '' },
   idempotencyKey: { type: String, required: true },
   status: { type: String, enum: ['pending', 'processed', 'failed'], default: 'pending' },
-  gatewayRefundId: { type: String, sparse: true, index: true },
   manualReceiptRef: String,
   initiatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
 }, { timestamps: true });
 refundSchema.index({ order: 1, idempotencyKey: 1 }, { unique: true });
-
-const webhookEventSchema = new Schema({
-  provider: { type: String, required: true },
-  eventId: { type: String, required: true },
-  eventType: { type: String, required: true },
-  payloadHash: { type: String, required: true },
-  status: { type: String, enum: ['processed', 'ignored', 'failed'], default: 'processed' },
-  processedAt: { type: Date, default: Date.now },
-}, { timestamps: true });
-webhookEventSchema.index({ provider: 1, eventId: 1 }, { unique: true });
 
 const notificationSchema = new Schema({
   user: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
@@ -452,7 +436,6 @@ export const Cart = model('Cart', cartSchema);
 export const Order = model('Order', orderSchema);
 export const Payment = model('Payment', paymentSchema);
 export const Refund = model('Refund', refundSchema);
-export const WebhookEvent = model('WebhookEvent', webhookEventSchema);
 export const Notification = model('Notification', notificationSchema);
 export const Category = model('Category', categorySchema);
 export const Promotion = model('Promotion', promotionSchema);

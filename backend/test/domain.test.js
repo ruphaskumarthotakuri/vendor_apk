@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
 import test from 'node:test';
 import {
   ApiError,
@@ -9,7 +8,6 @@ import {
   eligibleCoupon,
   isOpen,
   priceCart,
-  verifySignature,
 } from '../src/domain.js';
 import { assertStoreScope, hashPassword, signJwt, verifyJwt, verifyPassword } from '../src/lib/auth.js';
 
@@ -77,17 +75,6 @@ test('assertTransition enforces valid order state machine transitions', () => {
   assert.doesNotThrow(() => assertTransition('ready_for_pickup', 'rider_assigned'));
   assert.throws(() => assertTransition('placed', 'delivered'), err => err.code === 'INVALID_TRANSITION');
   assert.throws(() => assertTransition('delivered', 'cancelled'), err => err.code === 'INVALID_TRANSITION');
-});
-
-test('verifySignature validates raw buffer HMAC-SHA256 signatures safely', () => {
-  const secret = 'whsec_test_123';
-  const rawBody = Buffer.from('{"event":"payment.captured"}', 'utf8');
-  const sig = createHmac('sha256', secret).update(rawBody).digest('hex');
-
-  assert.equal(verifySignature(rawBody, sig, secret), true);
-  assert.equal(verifySignature(Buffer.from('{"event":"tampered"}', 'utf8'), sig, secret), false);
-  assert.equal(verifySignature(rawBody, 'not-hex', secret), false);
-  assert.equal(verifySignature(rawBody, sig, ''), false);
 });
 
 test('JWT, password hashing, and store scope authorization work as expected', () => {

@@ -40,7 +40,10 @@ export function LoginPage({ onSuccess }: { onSuccess: (user: any, token: string)
           <input
             id="login-email"
             className="input"
-            type="email"
+            type="text"
+            inputMode="email"
+            autoCapitalize="none"
+            spellCheck={false}
             autoComplete="username"
             required
             value={email}

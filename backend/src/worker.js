@@ -1,18 +1,17 @@
 import { pathToFileURL } from 'node:url';
 import { connectDb, disconnectDb } from './db.js';
 import { processPendingNotifications } from './lib/push.js';
-import { expireAwaitingPaymentOrders, reconcilePendingPayments } from './services/orderService.js';
+import { expireAwaitingPaymentOrders } from './services/orderService.js';
 import { runDispatch } from './services/delivery.js';
 import { config } from './config.js';
 
 export async function runWorkerTick(io = null) {
   if (!config.dispatchInApi) await runDispatch(io);
-  const [expiredOrders, reconciledPayments, sentNotifications] = await Promise.all([
+  const [expiredOrders, sentNotifications] = await Promise.all([
     expireAwaitingPaymentOrders(io),
-    reconcilePendingPayments(io),
     processPendingNotifications(),
   ]);
-  return { expiredOrders, reconciledPayments, sentNotifications };
+  return { expiredOrders, sentNotifications };
 }
 
 async function main() {
@@ -27,7 +26,7 @@ async function main() {
     if (stopping) return;
     try {
       const stats = await runWorkerTick();
-      if (stats.expiredOrders || stats.reconciledPayments || stats.sentNotifications) {
+      if (stats.expiredOrders || stats.sentNotifications) {
         console.log('Worker tick:', stats);
       }
     } catch (err) {

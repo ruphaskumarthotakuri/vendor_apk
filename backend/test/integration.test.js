@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import mongoose from 'mongoose';
@@ -27,7 +26,6 @@ import {
   User,
   Vendor,
   Village,
-  WebhookEvent,
 } from '../src/models/index.js';
 
 let server;
@@ -50,7 +48,7 @@ async function api(path, { method = 'GET', token, headers = {}, body } = {}) {
 }
 
 test.before(async () => {
-  let uri = process.env.MONGODB_URI;
+  let uri = process.env.MONGODB_TEST_URI;
   if (!uri) {
     replset = await MongoMemoryReplSet.create({
       replSet: { count: 1, storageEngine: 'wiredTiger', name: 'rs0' },
@@ -77,7 +75,6 @@ test.before(async () => {
     Order.deleteMany({}),
     Payment.deleteMany({}),
     Refund.deleteMany({}),
-    WebhookEvent.deleteMany({}),
     Notification.deleteMany({}),
   ]);
 
@@ -100,7 +97,7 @@ test.after(async () => {
   }
 });
 
-test('End-to-end Stage 2 flows: auth, store scope, serviceability, concurrent checkout, idempotency, COD lifecycle, webhooks, refunds', async () => {
+test('End-to-end flows: auth, store scope, serviceability, concurrent checkout, idempotency, COD and rider lifecycle', async () => {
   // 1. Seed admin and login
   await User.create({
     role: 'admin',
@@ -429,72 +426,12 @@ test('End-to-end Stage 2 flows: auth, store scope, serviceability, concurrent ch
   assert.equal(defaultOrder.data.order.paymentMethod, 'cod');
   assert.equal(defaultOrder.data.payment.provider, 'cod');
 
-  // 10. Historic UPI transactions remain reconcilable and refundable.
-  config.razorpay.webhookSecret = 'test_webhook_secret_123';
-  const gwOrderId = 'legacy-gateway-order';
-  const upiOrderId = defaultOrder.data.order._id;
-  await Order.updateOne({ _id: upiOrderId }, { $set: { paymentMethod: 'upi', status: 'awaiting_payment' } });
-  await Payment.updateOne({ order: upiOrderId }, {
-    $set: { method: 'upi', provider: 'razorpay', gatewayOrderId: gwOrderId },
+  const onlineRefund = await api(`/admin/orders/${defaultOrder.data.order._id}/refund`, {
+    method: 'POST', token: mgrToken, body: {},
   });
+  assert.equal(onlineRefund.status, 404);
 
-  const badWebhook = await api('/webhooks/razorpay', {
-    method: 'POST',
-    headers: { 'x-razorpay-signature': '0'.repeat(64) },
-    body: { event: 'payment.captured' },
-  });
-  assert.equal(badWebhook.status, 401);
-
-  const capturedPayload = JSON.stringify({
-    id: 'evt_cap_1',
-    event: 'payment.captured',
-    payload: { payment: { entity: { id: 'pay_test_1', order_id: gwOrderId } } },
-  });
-  const capSig = createHmac('sha256', config.razorpay.webhookSecret).update(Buffer.from(capturedPayload)).digest('hex');
-
-  const capRes = await api('/webhooks/razorpay', {
-    method: 'POST',
-    headers: { 'x-razorpay-signature': capSig, 'x-razorpay-event-id': 'evt_cap_1' },
-    body: capturedPayload,
-  });
-  assert.equal(capRes.status, 200);
-  assert.equal(capRes.data.status, 'processed');
-
-  // Duplicate event
-  const dupWebhook = await api('/webhooks/razorpay', {
-    method: 'POST',
-    headers: { 'x-razorpay-signature': capSig, 'x-razorpay-event-id': 'evt_cap_1' },
-    body: capturedPayload,
-  });
-  assert.equal(dupWebhook.status, 200);
-  assert.equal(dupWebhook.data.status, 'duplicate');
-
-  // Out-of-order payment.failed after payment.captured is ignored
-  const failedPayload = JSON.stringify({
-    id: 'evt_fail_1',
-    event: 'payment.failed',
-    payload: { payment: { entity: { id: 'pay_test_1', order_id: gwOrderId, error_description: 'late failure' } } },
-  });
-  const failSig = createHmac('sha256', config.razorpay.webhookSecret).update(Buffer.from(failedPayload)).digest('hex');
-  const failRes = await api('/webhooks/razorpay', {
-    method: 'POST',
-    headers: { 'x-razorpay-signature': failSig, 'x-razorpay-event-id': 'evt_fail_1' },
-    body: failedPayload,
-  });
-  assert.equal(failRes.status, 200);
-  assert.equal(failRes.data.status, 'ignored');
-
-  // Refund
-  const refundRes = await api(`/admin/orders/${upiOrderId}/refund`, {
-    method: 'POST',
-    token: mgrToken,
-    headers: { 'Idempotency-Key': 'refund-1' },
-    body: { reason: 'Customer requested refund' },
-  });
-  assert.equal(refundRes.status, 201);
-  assert.equal(refundRes.data.refund.status, 'processed');
-
-  // 11. Rider onboarding, dispatch, handover verification, COD, and reconciliation.
+  // 10. Rider onboarding, dispatch, handover verification, COD, and reconciliation.
   config.riderDocumentKey = '1'.repeat(64);
   const registerRider = (phone, email) => api('/rider/auth/register', {
     method: 'POST',

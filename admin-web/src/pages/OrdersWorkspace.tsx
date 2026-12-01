@@ -324,21 +324,6 @@ export function OrdersWorkspace({ mode, refreshTick }: OrdersProps) {
                       Cancel Order
                     </button>
                   )}
-                  {selected.paymentMethod === 'upi' && selected.paymentStatus === 'paid' && (
-                    <button
-                      className="btn btn-danger"
-                      disabled={busy}
-                      onClick={() => runAction('Initiate UPI Refund', async () => {
-                        await api(`/admin/orders/${selected._id}/refund`, {
-                          method: 'POST',
-                          headers: { 'Idempotency-Key': `admin-refund-${selected._id}-${Date.now()}` },
-                          body: JSON.stringify({ reason: 'Admin initiated refund' }),
-                        });
-                      })}
-                    >
-                      Refund UPI
-                    </button>
-                  )}
                 </div>
               </div>
             </div>

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { config } from '../config.js';
+import { ApiError } from '../domain.js';
 import { findPasswordAccount, hashPassword, requireAuth, signJwt, validate } from '../lib/auth.js';
 import { User } from '../models/index.js';
 
@@ -38,12 +39,18 @@ function sendSession(res, user, status = 200) {
 function login(...roles) {
   return async (req, res) => {
     const { email, password } = req.body;
+    const peer = req.socket.remoteAddress;
+    if (email === 'admin' && (config.isProduction || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(peer))) {
+      throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+    }
     const user = await findPasswordAccount(email, password, roles);
     sendSession(res, user);
   };
 }
 
-router.post('/admin/login', validate(loginSchema), login('admin', 'store_manager'));
+router.post('/admin/login', validate(loginSchema.extend({
+  email: z.union([loginSchema.shape.email, z.literal('admin')]),
+})), login('admin', 'store_manager'));
 router.post('/vendor/login', validate(loginSchema), login('vendor', 'admin'));
 router.post('/customer/login', validate(loginSchema), login('customer'));
 router.post('/customer/register', validate(loginSchema.extend({

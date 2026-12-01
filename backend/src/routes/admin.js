@@ -25,7 +25,6 @@ import {
 import {
   assignRider,
   collectCodPayment,
-  initiateRefund,
   transitionOrder,
 } from '../services/orderService.js';
 
@@ -435,26 +434,6 @@ export function createAdminRouter({ getIo }) {
         io: getIo?.(),
       });
       res.json({ order });
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  router.post('/orders/:id/refund', validate(z.object({
-    amountPaise: z.number().int().min(1).optional(),
-    reason: z.string().max(300).optional().default(''),
-  })), async (req, res, next) => {
-    try {
-      const idempotencyKey = req.get('Idempotency-Key') || req.body.idempotencyKey;
-      const result = await initiateRefund({
-        orderId: req.params.id,
-        amountPaise: req.body.amountPaise,
-        reason: req.body.reason,
-        idempotencyKey,
-        actorUser: req.user,
-        io: getIo?.(),
-      });
-      res.status(result.deduplicated ? 200 : 201).json(result);
     } catch (err) {
       next(err);
     }

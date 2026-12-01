@@ -1,5 +1,3 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
-
 export class ApiError extends Error {
   constructor(status, code, message, details) {
     super(message);
@@ -76,10 +74,4 @@ export function assertTransition(from, to) {
   if (!allowedTransitions[from]?.includes(to)) {
     throw new ApiError(409, 'INVALID_TRANSITION', 'The order cannot move to that status.');
   }
-}
-
-export function verifySignature(body, signature, secret) {
-  if (!secret || !/^[a-f\d]{64}$/i.test(signature ?? '')) return false;
-  const expected = createHmac('sha256', secret).update(body).digest();
-  return timingSafeEqual(expected, Buffer.from(signature, 'hex'));
 }

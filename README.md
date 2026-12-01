@@ -38,7 +38,7 @@ Import the same GitHub repository into one Vercel project per website. Each webs
    cp backend/.env.example backend/.env
    ```
    Set `MONGODB_URI` to a **MongoDB replica set** (required for multi-document transactions), plus `JWT_SECRET`, `BOOTSTRAP_ADMIN_EMAIL`, and `BOOTSTRAP_ADMIN_PASSWORD`.
-   Push notification credentials are optional. Razorpay credentials are used only to reconcile or refund historical online payments.
+   Push notification credentials are optional. For temporary local admin access, set `BOOTSTRAP_ADMIN_EMAIL=admin` and `BOOTSTRAP_ADMIN_PASSWORD=admin` in `backend/.env`. The `admin` sign-in is available over loopback in development. Use a regular email address and a strong password for production.
 3. Bootstrap initial admin user:
    ```bash
    npm run bootstrap -w backend
@@ -52,7 +52,7 @@ Customers create an account in the Android app using their email and password. E
   ```bash
   npm run start -w backend
   ```
-- **Background Worker** (reservation expiry, payment reconciliation, push outbox):
+- **Background Worker** (legacy reservation expiry and push outbox):
   ```bash
   npm run worker -w backend
   ```
@@ -89,7 +89,7 @@ Customers create an account in the Android app using their email and password. E
   ```bash
   npm test
   ```
-- **Backend integration tests** (uses `MONGODB_URI` if set, otherwise starts an in-process `MongoMemoryReplSet` `rs0`):
+- **Backend integration tests** (starts an in-process `MongoMemoryReplSet` `rs0` unless `MONGODB_TEST_URI` points to a dedicated test database):
   ```bash
   npm run test:integration
   ```

@@ -8,8 +8,11 @@ async function bootstrap() {
     throw new Error('BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD must be set.');
   }
 
-  await connectDb();
   const email = config.bootstrapAdminEmail.toLowerCase();
+  if (config.isProduction && (email === 'admin' || config.bootstrapAdminPassword.length < 12)) {
+    throw new Error('Production bootstrap requires an admin email and a password of at least 12 characters.');
+  }
+  await connectDb();
   const passwordHash = hashPassword(config.bootstrapAdminPassword);
 
   const admin = await User.findOneAndUpdate(

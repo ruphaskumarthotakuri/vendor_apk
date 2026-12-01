@@ -31,12 +31,6 @@ export const config = {
   jwtTtlSeconds: Number(process.env.JWT_TTL_SECONDS || 60 * 60 * 24 * 7),
   bootstrapAdminEmail: process.env.BOOTSTRAP_ADMIN_EMAIL?.trim() || '',
   bootstrapAdminPassword: process.env.BOOTSTRAP_ADMIN_PASSWORD || '',
-  razorpay: {
-    keyId: process.env.RAZORPAY_KEY_ID?.trim() || '',
-    keySecret: process.env.RAZORPAY_KEY_SECRET?.trim() || '',
-    webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET?.trim() || '',
-    baseUrl: process.env.RAZORPAY_BASE_URL?.trim() || 'https://api.razorpay.com/v1',
-  },
   push: {
     expoAccessToken: process.env.EXPO_ACCESS_TOKEN?.trim() || '',
     fcmServerKey: process.env.FCM_SERVER_KEY?.trim() || '',

@@ -153,12 +153,6 @@ paths:
       security: [{ bearerAuth: [] }]
       summary: Record COD payment collection
       responses: { '200': { description: Payment collected } }
-  /admin/orders/{id}/refund:
-    post:
-      security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
-      summary: Initiate idempotent UPI refund
-      responses: { '201': { description: Refund initiated } }
   /customer/addresses:
     get:
       security: [{ bearerAuth: [] }]
@@ -216,12 +210,6 @@ paths:
       security: [{ bearerAuth: [] }]
       summary: Register push notification device token
       responses: { '201': { description: Registered } }
-  /webhooks/razorpay:
-    post:
-      summary: Receive signed events for historical Razorpay payments and refunds
-      responses:
-        '200': { description: Webhook processed, duplicate, or ignored }
-        '401': { description: Invalid signature }
   /rider/auth/register:
     post:
       summary: Register a rider account pending approval

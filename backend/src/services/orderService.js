@@ -8,15 +8,9 @@ import {
   eligibleCoupon,
   isOpen,
   priceCart,
-  terminalStatuses,
 } from '../domain.js';
 import { assertStoreScope, assertVendorScope } from '../lib/auth.js';
 import { enqueueNotification } from '../lib/push.js';
-import {
-  createGatewayRefund,
-  fetchGatewayOrderPayments,
-  verifyRazorpayWebhook,
-} from '../lib/razorpay.js';
 import { emitOrderEvent } from '../lib/realtime.js';
 import { DeliveryAssignment } from '../models/delivery.js';
 import {
@@ -28,11 +22,9 @@ import {
   Order,
   Payment,
   Product,
-  Refund,
   Rider,
   Store,
   User,
-  WebhookEvent,
 } from '../models/index.js';
 
 function hashPayload(obj) {
@@ -532,235 +524,6 @@ export async function collectCodPayment({ orderId, actorUser, receiptRef = '', i
   return updated.toObject();
 }
 
-export async function initiateRefund({ orderId, amountPaise, reason = '', idempotencyKey, actorUser, io = null }) {
-  if (!idempotencyKey) {
-    throw new ApiError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'Idempotency-Key header is required for refunds.');
-  }
-
-  const existingRefund = await Refund.findOne({ order: orderId, idempotencyKey }).lean();
-  if (existingRefund) {
-    return { refund: existingRefund, deduplicated: true };
-  }
-
-  const order = await Order.findById(orderId);
-  if (!order) throw new ApiError(404, 'ORDER_NOT_FOUND', 'Order not found.');
-  assertStoreScope(actorUser, order.store);
-
-  if (order.paymentMethod !== 'upi') {
-    throw new ApiError(422, 'REFUND_NOT_SUPPORTED', 'Online refunds apply only to UPI payments.');
-  }
-
-  const payment = await Payment.findOne({ order: order._id, method: 'upi' });
-  if (!payment || payment.status !== 'captured' || !payment.gatewayPaymentId) {
-    throw new ApiError(409, 'PAYMENT_NOT_CAPTURED', 'Cannot refund an uncaptured payment.');
-  }
-
-  const priorRefunds = await Refund.find({
-    order: order._id,
-    status: { $in: ['pending', 'processed'] },
-  }).lean();
-  const alreadyRefunded = priorRefunds.reduce((sum, r) => sum + r.amountPaise, 0);
-  const refundAmount = amountPaise ?? (payment.amountPaise - alreadyRefunded);
-
-  if (refundAmount <= 0 || alreadyRefunded + refundAmount > payment.amountPaise) {
-    throw new ApiError(422, 'INVALID_REFUND_AMOUNT', 'Refund amount exceeds remaining captured amount.', {
-      capturedPaise: payment.amountPaise,
-      alreadyRefundedPaise: alreadyRefunded,
-    });
-  }
-
-  const gwRefund = await createGatewayRefund({
-    gatewayPaymentId: payment.gatewayPaymentId,
-    amountPaise: refundAmount,
-    notes: { orderId: String(order._id), reason },
-  });
-
-  const result = await runInTransaction(async (session) => {
-    const refundStatus = gwRefund.status === 'processed' ? 'processed' : 'pending';
-    const [refund] = await Refund.create([{
-      order: order._id,
-      payment: payment._id,
-      amountPaise: refundAmount,
-      reason,
-      idempotencyKey,
-      status: refundStatus,
-      gatewayRefundId: gwRefund.id,
-      initiatedBy: actorUser.id,
-    }], { session });
-
-    const totalRefunded = alreadyRefunded + refundAmount;
-    if (refundStatus === 'processed') {
-      order.paymentStatus = totalRefunded >= payment.amountPaise ? 'refunded' : 'partially_refunded';
-      if (totalRefunded >= payment.amountPaise) {
-        payment.status = 'refunded';
-        await payment.save({ session });
-      }
-      await order.save({ session });
-    }
-    return refund;
-  });
-
-  emitOrderEvent(io, order, 'order:refund_updated');
-  return { refund: result.toObject(), deduplicated: false };
-}
-
-export async function handleRazorpayWebhook({ rawBody, signature, eventIdHeader = '', io = null }) {
-  if (!verifyRazorpayWebhook(rawBody, signature)) {
-    throw new ApiError(401, 'INVALID_WEBHOOK_SIGNATURE', 'Webhook signature verification failed.');
-  }
-
-  const payload = JSON.parse(rawBody.toString('utf8'));
-  const eventType = payload.event || 'unknown';
-  const payloadHash = hashPayload(payload);
-  const eventId = eventIdHeader || payload.id || `${eventType}:${payloadHash}`;
-
-  const existingEvent = await WebhookEvent.findOne({ provider: 'razorpay', eventId }).lean();
-  if (existingEvent) {
-    return { status: 'duplicate', eventId, eventType };
-  }
-
-  let outcome = 'processed';
-  let affectedOrder = null;
-
-  await runInTransaction(async (session) => {
-    await WebhookEvent.create([{
-      provider: 'razorpay',
-      eventId,
-      eventType,
-      payloadHash,
-      status: 'processed',
-    }], { session });
-
-    if (eventType === 'payment.captured' || eventType === 'payment.authorized') {
-      const entity = payload.payload?.payment?.entity;
-      if (!entity?.order_id) {
-        outcome = 'ignored';
-        return;
-      }
-      const payment = await Payment.findOne({ gatewayOrderId: entity.order_id }).session(session);
-      if (!payment) {
-        outcome = 'ignored';
-        return;
-      }
-      const order = await Order.findById(payment.order).session(session);
-      if (!order) {
-        outcome = 'ignored';
-        return;
-      }
-
-      if (eventType === 'payment.authorized') {
-        if (payment.status === 'pending') {
-          payment.status = 'authorized';
-          payment.gatewayPaymentId = entity.id;
-          await payment.save({ session });
-        } else {
-          outcome = 'ignored';
-        }
-        return;
-      }
-
-      // payment.captured
-      if (payment.status === 'captured' || payment.status === 'refunded') {
-        outcome = 'ignored';
-        return;
-      }
-
-      payment.status = 'captured';
-      payment.gatewayPaymentId = entity.id;
-      payment.reconciliationRequired = false;
-      await payment.save({ session });
-
-      if (order.status === 'awaiting_payment') {
-        order.status = 'placed';
-        order.paymentStatus = 'paid';
-        order.reservationExpiresAt = null;
-        order.timeline.push({ status: 'placed', at: new Date(), note: 'UPI payment captured via webhook' });
-        await order.save({ session });
-        affectedOrder = order;
-      } else if (order.status === 'cancelled') {
-        // Out-of-order: payment captured after order expired/cancelled -> flag for refund reconciliation
-        order.paymentStatus = 'paid';
-        payment.reconciliationRequired = true;
-        await payment.save({ session });
-        await order.save({ session });
-        affectedOrder = order;
-      } else {
-        order.paymentStatus = 'paid';
-        await order.save({ session });
-        affectedOrder = order;
-      }
-    } else if (eventType === 'payment.failed') {
-      const entity = payload.payload?.payment?.entity;
-      const payment = entity?.order_id
-        ? await Payment.findOne({ gatewayOrderId: entity.order_id }).session(session)
-        : null;
-      if (!payment) {
-        outcome = 'ignored';
-        return;
-      }
-      // Out-of-order guard: never regress a captured/refunded payment to failed
-      if (payment.status === 'captured' || payment.status === 'refunded') {
-        outcome = 'ignored';
-        return;
-      }
-      payment.status = 'failed';
-      payment.failureReason = entity.error_description || 'Payment failed';
-      await payment.save({ session });
-
-      const order = await Order.findById(payment.order).session(session);
-      if (order && order.status === 'awaiting_payment') {
-        await releaseOrderReservation(order, session);
-        order.status = 'cancelled';
-        order.paymentStatus = 'failed';
-        order.cancelledAt = new Date();
-        order.cancelReason = 'UPI payment failed';
-        order.timeline.push({ status: 'cancelled', at: new Date(), note: 'UPI payment failed via webhook' });
-        await order.save({ session });
-        affectedOrder = order;
-      }
-    } else if (eventType === 'refund.processed' || eventType === 'refund.failed') {
-      const entity = payload.payload?.refund?.entity;
-      const refund = entity?.id
-        ? await Refund.findOne({ gatewayRefundId: entity.id }).session(session)
-        : null;
-      if (!refund) {
-        outcome = 'ignored';
-        return;
-      }
-      if (refund.status === 'processed') {
-        outcome = 'ignored';
-        return;
-      }
-      refund.status = eventType === 'refund.processed' ? 'processed' : 'failed';
-      await refund.save({ session });
-
-      if (refund.status === 'processed') {
-        const order = await Order.findById(refund.order).session(session);
-        const payment = await Payment.findById(refund.payment).session(session);
-        const processedRefunds = await Refund.find({ order: refund.order, status: 'processed' }).session(session);
-        const totalRefunded = processedRefunds.reduce((sum, r) => sum + r.amountPaise, 0);
-        if (order && payment) {
-          order.paymentStatus = totalRefunded >= payment.amountPaise ? 'refunded' : 'partially_refunded';
-          if (totalRefunded >= payment.amountPaise) {
-            payment.status = 'refunded';
-            await payment.save({ session });
-          }
-          await order.save({ session });
-          affectedOrder = order;
-        }
-      }
-    } else {
-      outcome = 'ignored';
-    }
-  });
-
-  if (affectedOrder) {
-    emitOrderEvent(io, affectedOrder, 'order:updated');
-  }
-
-  return { status: outcome, eventId, eventType };
-}
-
 export async function expireAwaitingPaymentOrders(io = null, now = new Date()) {
   const expired = await Order.find({
     status: 'awaiting_payment',
@@ -786,53 +549,4 @@ export async function expireAwaitingPaymentOrders(io = null, now = new Date()) {
     }
   }
   return count;
-}
-
-export async function reconcilePendingPayments(io = null) {
-  const staleCutoff = new Date(Date.now() - 2 * 60 * 1000);
-  const candidates = await Payment.find({
-    method: 'upi',
-    status: { $in: ['pending', 'authorized'] },
-    gatewayOrderId: { $ne: null },
-    updatedAt: { $lte: staleCutoff },
-  }).limit(25);
-
-  let reconciled = 0;
-  for (const payment of candidates) {
-    try {
-      const res = await fetchGatewayOrderPayments(payment.gatewayOrderId);
-      const items = res?.items || [];
-      const captured = items.find(p => p.status === 'captured');
-      if (captured) {
-        await runInTransaction(async (session) => {
-          const p = await Payment.findById(payment._id).session(session);
-          const order = await Order.findById(payment.order).session(session);
-          if (!p || !order || p.status === 'captured') return;
-          p.status = 'captured';
-          p.gatewayPaymentId = captured.id;
-          p.lastReconciledAt = new Date();
-          if (order.status === 'awaiting_payment') {
-            order.status = 'placed';
-            order.paymentStatus = 'paid';
-            order.reservationExpiresAt = null;
-            order.timeline.push({ status: 'placed', at: new Date(), note: 'Reconciled captured UPI payment' });
-          } else {
-            order.paymentStatus = 'paid';
-            if (terminalStatuses.includes(order.status)) {
-              p.reconciliationRequired = true;
-            }
-          }
-          await p.save({ session });
-          await order.save({ session });
-          emitOrderEvent(io, order, 'order:updated');
-        });
-        reconciled += 1;
-      } else {
-        await Payment.updateOne({ _id: payment._id }, { $set: { lastReconciledAt: new Date() } });
-      }
-    } catch {
-      // Gateway errors during reconciliation are retried on next tick
-    }
-  }
-  return reconciled;
 }

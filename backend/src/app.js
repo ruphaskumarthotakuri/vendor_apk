@@ -16,7 +16,6 @@ import authRouter from './routes/auth.js';
 import { createCustomerRouter } from './routes/customer.js';
 import { createVendorRouter } from './routes/vendor.js';
 import { createDeliveryAdminRouter, createRiderRouter } from './routes/rider.js';
-import { createWebhookRouter } from './routes/webhooks.js';
 
 export function createApp({ getIo = () => null } = {}) {
   const app = express();
@@ -30,9 +29,6 @@ export function createApp({ getIo = () => null } = {}) {
   app.use(compression());
   app.use(cookieParser());
   app.use('/assets', express.static(join(__dirname, '..', 'assets')));
-
-  // Webhook route MUST receive raw request bytes before express.json() parses the body.
-  app.use('/api/v1/webhooks', express.raw({ type: 'application/json', limit: '1mb' }), createWebhookRouter({ getIo }));
 
   app.use(express.json({ limit: '1mb' }));
 
