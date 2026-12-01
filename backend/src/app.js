@@ -5,19 +5,23 @@ import express from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
+import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
+import { connectDb } from './db.js';
 import { ApiError } from './domain.js';
+import { createRealtimeServer } from './lib/realtime.js';
+
 import { createAdminRouter } from './routes/admin.js';
 import authRouter from './routes/auth.js';
 import { createCustomerRouter } from './routes/customer.js';
 import { createVendorRouter } from './routes/vendor.js';
 import { createDeliveryAdminRouter, createRiderRouter } from './routes/rider.js';
 
-export function createApp({ getIo = () => null } = {}) {
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
+export function createApp({ getIo = () => null, prepareDb } = {}) {
   const app = express();
 
   app.set('trust proxy', config.trustProxyHops);
@@ -31,6 +35,16 @@ export function createApp({ getIo = () => null } = {}) {
   app.use('/assets', express.static(join(__dirname, '..', 'assets')));
 
   app.use(express.json({ limit: '1mb' }));
+  if (prepareDb) {
+    app.use('/api/v1', async (_req, _res, next) => {
+      try {
+        await prepareDb();
+      } catch {
+        throw new ApiError(503, 'DATABASE_UNAVAILABLE', 'The database is temporarily unavailable.');
+      }
+      next();
+    });
+  }
 
   const authLimiter = rateLimit({
     windowMs: 60 * 1000,
@@ -94,3 +108,17 @@ export function createApp({ getIo = () => null } = {}) {
 
   return app;
 }
+
+let connectionAttempt;
+function prepareDb() {
+  connectionAttempt ??= connectDb().catch(error => {
+    console.error('Database connection failed:', error.name, error.code ?? '');
+    throw error;
+  }).finally(() => { connectionAttempt = undefined; });
+  return connectionAttempt;
+}
+
+const server = createServer(createApp({ getIo: () => io, prepareDb }));
+const io = createRealtimeServer(server, { prepareDb });
+
+export default server;

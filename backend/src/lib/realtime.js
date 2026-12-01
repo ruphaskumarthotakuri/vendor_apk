@@ -5,7 +5,7 @@ import { DeliveryAssignment } from '../models/delivery.js';
 import { Order } from '../models/index.js';
 import { activeTokenUser, verifyJwt } from './auth.js';
 
-export function createRealtimeServer(httpServer) {
+export function createRealtimeServer(httpServer, { prepareDb } = {}) {
   const io = new Server(httpServer, {
     cors: {
       origin: config.webOrigins,
@@ -19,6 +19,7 @@ export function createRealtimeServer(httpServer) {
         || socket.handshake.headers?.authorization?.replace(/^Bearer\s+/i, '');
       const claims = verifyJwt(token);
       if (!claims?.sub) return next(new Error('UNAUTHORIZED'));
+      if (prepareDb) await prepareDb();
       const user = await activeTokenUser(claims);
       if (!user || !user.active) return next(new Error('UNAUTHORIZED'));
       socket.user = {
