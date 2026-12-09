@@ -40,4 +40,10 @@ export const config = {
   },
   routingBaseUrl: process.env.ROUTING_BASE_URL?.trim() || '',
   publicProductImageOrigin: process.env.PUBLIC_PRODUCT_IMAGE_ORIGIN?.trim() || '',
+  cloudinary: {
+    cloudName: process.env.CLOUDINARY_CLOUD_NAME?.trim(),
+    apiKey: process.env.CLOUDINARY_API_KEY?.trim(),
+    apiSecret: process.env.CLOUDINARY_API_SECRET?.trim(),
+    folder: process.env.CLOUDINARY_FOLDER?.trim() || 'culgphg6',
+  },
 };

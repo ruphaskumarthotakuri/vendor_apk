@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, formatPaise, statusBadgeClass } from '../api';
+import { api, formatPaise, productImageUrl, statusBadgeClass } from '../api';
 
 export function VendorManagementPage({ section }: { section: 'vendor-approvals' | 'product-approvals' | 'settlements' }) {
   const [registrations, setRegistrations] = useState<any[]>([]);
@@ -145,7 +145,8 @@ export function VendorManagementPage({ section }: { section: 'vendor-approvals' 
             <tbody>
               {productReqs.map(req => (
                 <tr key={req._id}>
-                  <td><strong>{req.product?.name}</strong><div className="muted">{req.product?.nameTe || req.product?.sku}</div></td>
+                  <td>{req.product?.imageUrl && <img src={productImageUrl(req.product.imageUrl)} alt="Submitted product" width={48} height={48} style={{ objectFit: 'cover', borderRadius: 6 }} />}
+                    <strong>{req.product?.name}</strong><div className="muted">{req.product?.nameTe || req.product?.sku}</div></td>
                   <td>{req.storeId?.name || '—'}</td>
                   <td>{req.product?.unit}</td>
                   <td>{formatPaise(req.product?.mrpPaise)} / {formatPaise(req.product?.pricePaise)}</td>

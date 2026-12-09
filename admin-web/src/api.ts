@@ -1,5 +1,6 @@
 import { io, Socket } from 'socket.io-client';
 import { HOSTED_API_BASE } from '../../config/api';
+import { sendProductImage } from '../../ui/ProductImageField';
 
 export const API_BASE = (import.meta.env.VITE_API_BASE || (import.meta.env.DEV ? '/api/v1' : HOSTED_API_BASE)).replace(/\/+$/, '');
 const API_ORIGIN = new URL(API_BASE, window.location.origin).origin;
@@ -10,6 +11,10 @@ export function productImageUrl(url: string): string {
 
 export function getToken(): string | null {
   return localStorage.getItem('gb_admin_token');
+}
+
+export function uploadProductImage(file: File): Promise<string> {
+  return sendProductImage(API_BASE, getToken(), file);
 }
 
 export function setToken(token: string | null) {

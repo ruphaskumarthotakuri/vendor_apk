@@ -100,6 +100,10 @@ See [Rider operations and APK build](docs/rider.md) for rider onboarding, dispat
 
 ## Vendor operations
 
+In **Admin → Products** and **Vendor → Add Product → New Product Request**, choose a JPG, PNG, or WebP up to 4 MB to upload it, or paste an image URL. The vendor photo appears in **Admin → Product Approvals** and stays with the published product after approval.
+
+Enable Cloudinary uploads by setting `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` in the backend environment. Use the supplied folder `culgphg6` or override it through `CLOUDINARY_FOLDER`. For Vercel, set these on the backend project and redeploy it. The API secret belongs only in the backend environment.
+
 - In **Admin → Villages**, configure active villages with their center coordinates and PIN codes. **Use my location** on vendor registration finds the nearest active village within 3 km, prefills the locality and any configured PIN, and lets the vendor enter the exact shop address. Manual village selection remains available.
 - Vendors choose a password when registering. In **Admin → Vendor Approvals**, approve the account or create a one-time password reset link to share privately after confirming the vendor's identity.
 - Set the vendor's commission in **Admin → Vendors**. In **Vendor Settlements**, choose a store and date range to generate a COD statement. The statement uses delivered orders with recorded cash collection, snapshots the configured commission and discounts, and excludes already-settled orders. Record the external payout reference after paying the vendor.

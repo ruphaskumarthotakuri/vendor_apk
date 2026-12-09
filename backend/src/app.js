@@ -11,7 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { connectDb } from './db.js';
 import { ApiError } from './domain.js';
+import { requireAuth, requireRole } from './lib/auth.js';
 import { createRealtimeServer } from './lib/realtime.js';
+import { productImageTypes, uploadProductImage } from './services/productImages.js';
 
 import { createAdminRouter } from './routes/admin.js';
 import authRouter from './routes/auth.js';
@@ -64,6 +66,10 @@ export function createApp({ getIo = () => null, prepareDb } = {}) {
   });
 
   app.use('/api/v1/auth', authLimiter, authRouter);
+  app.post('/api/v1/product-images', requireAuth, requireRole('admin', 'vendor'), rateLimit({
+    windowMs: 60_000, limit: 20, keyGenerator: req => req.user.id,
+    handler: (_req, _res, next) => next(new ApiError(429, 'UPLOAD_LIMIT', 'Too many image uploads. Try again in a minute.')),
+  }), express.raw({ type: productImageTypes, limit: 4 * 1024 * 1024, inflate: false }), uploadProductImage);
   app.post(['/api/v1/vendor/register', '/api/v1/vendor/registration-location'], authLimiter);
   app.use(['/api/v1/rider/auth/login', '/api/v1/rider/auth/register', '/api/v1/rider/auth/refresh'], authLimiter);
   app.use('/api/v1/rider', createRiderRouter({ getIo }));
@@ -100,6 +106,12 @@ export function createApp({ getIo = () => null, prepareDb } = {}) {
       return res.status(400).json({
         error: { code: 'INVALID_JSON', message: 'Malformed JSON body.' },
       });
+    }
+    if (err?.type === 'entity.too.large') {
+      return res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'The file or request is too large.' } });
+    }
+    if (err?.type === 'encoding.unsupported') {
+      return res.status(415).json({ error: { code: 'UNSUPPORTED_ENCODING', message: 'Send the image without compression encoding.' } });
     }
     console.error(err);
     return res.status(500).json({

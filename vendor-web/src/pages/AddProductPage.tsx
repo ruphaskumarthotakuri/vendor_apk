@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { api, Product, Store } from '../api';
+import { api, Product, Store, uploadProductImage } from '../api';
+import { ProductImageField } from '../../../ui/ProductImageField';
 import { useToast } from '../App';
 
 const rs = (p: number) => `₹${(p / 100).toFixed(0)}`;
@@ -14,6 +15,7 @@ export default function AddProductPage() {
   const [selected, setSelected] = useState<Product | null>(null);
   const [price, setPrice] = useState('');
   const [qty, setQty] = useState('20');
+  const [uploadingImage, setUploadingImage] = useState(false);
 
   const [reqForm, setReqForm] = useState({
     name: '', nameTe: '', sku: '', category: 'groceries', unit: '500 g',
@@ -53,6 +55,7 @@ export default function AddProductPage() {
 
   async function handleSubmitNewRequest(e: React.FormEvent) {
     e.preventDefault();
+    if (uploadingImage) return;
     if (!storeId) return showToast('No store found', 'error');
     try {
       await api.submitProductRequest({
@@ -165,15 +168,13 @@ export default function AddProductPage() {
                 <input className="form-input" type="number" min={0.01} step={0.01} max={reqForm.mrp || undefined} value={reqForm.price} onChange={e => setReqForm(f => ({ ...f, price: e.target.value }))} required />
               </div>
             </div>
-            <div className="form-group">
-              <label className="form-label">Image URL (optional)</label>
-              <input className="form-input" value={reqForm.imageUrl} onChange={e => setReqForm(f => ({ ...f, imageUrl: e.target.value }))} />
-            </div>
+            <div className="form-group"><ProductImageField value={reqForm.imageUrl} onChange={imageUrl => setReqForm(form => ({ ...form, imageUrl }))}
+              upload={uploadProductImage} uploading={uploadingImage} onUploading={setUploadingImage} inputClass="form-input" /></div>
             <div className="form-group">
               <label className="form-label">Description</label>
               <textarea className="form-textarea" value={reqForm.description} onChange={e => setReqForm(f => ({ ...f, description: e.target.value }))} />
             </div>
-            <button className="btn btn-primary">Submit for Admin Approval</button>
+            <button className="btn btn-primary" disabled={uploadingImage}>Submit for Admin Approval</button>
           </form>
         </div>
       )}

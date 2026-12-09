@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import mongoose from 'mongoose';
@@ -34,6 +35,50 @@ let server;
 let baseUrl;
 let io;
 let replset;
+
+test('Admin and vendor product image uploads are authorized, validated, and signed', async t => {
+  const admin = await User.create({ email: 'image-admin@example.test', role: 'admin' });
+  const vendor = await User.create({ email: 'image-vendor@example.test', role: 'vendor' });
+  const customer = await User.create({ email: 'image-customer@example.test', role: 'customer' });
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=', 'base64');
+  const imageUrl = 'https://res.cloudinary.com/test-cloud/image/upload/v1/sample.png';
+  const originalConfig = config.cloudinary;
+  config.cloudinary = { cloudName: 'test-cloud', apiKey: '1234', apiSecret: '', folder: 'culgphg6' };
+  t.after(() => { config.cloudinary = originalConfig; });
+  const originalFetch = globalThis.fetch;
+  let uploads = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (!String(url).startsWith('https://api.cloudinary.com/')) return originalFetch(url, options);
+    assert.equal(url, 'https://api.cloudinary.com/v1_1/test-cloud/image/upload');
+    assert.equal(options.method, 'POST');
+    const form = options.body;
+    assert.equal(form.get('asset_folder'), 'culgphg6');
+    assert.equal(form.get('api_key'), '1234');
+    assert.equal(form.has('api_secret'), false);
+    assert.deepEqual(Buffer.from(await form.get('file').arrayBuffer()), png);
+    const source = `allowed_formats=jpg,jpeg,png,webp&asset_folder=culgphg6&overwrite=false&timestamp=${form.get('timestamp')}test-secret`;
+    assert.equal(form.get('signature'), createHash('sha256').update(source).digest('hex'));
+    uploads++;
+    return Response.json({ secure_url: imageUrl });
+  });
+
+  const upload = (user, body = png, type = 'image/png') => fetch(`${baseUrl}/product-images`, {
+    method: 'POST', headers: { 'Content-Type': type, ...(user && { Authorization: `Bearer ${signJwt({ sub: user.id, role: user.role, pv: 0 })}` }) }, body,
+  });
+  assert.equal((await upload(null)).status, 401);
+  assert.equal((await upload(customer)).status, 403);
+  assert.equal((await upload(admin, png, 'image/gif')).status, 415);
+  assert.equal((await upload(admin, Buffer.alloc(15))).status, 415);
+  assert.equal((await upload(admin, Buffer.alloc(4 * 1024 * 1024 + 1))).status, 413);
+  assert.equal((await upload(admin)).status, 503);
+  config.cloudinary.apiSecret = 'test-secret';
+  for (const user of [admin, vendor]) {
+    const response = await upload(user);
+    assert.equal(response.status, 201);
+    assert.deepEqual(await response.json(), { imageUrl });
+  }
+  assert.equal(uploads, 2);
+});
 
 async function api(path, { method = 'GET', token, headers = {}, body } = {}) {
   const res = await fetch(`${baseUrl}${path}`, {
@@ -729,6 +774,23 @@ test('Admin maps registration data, previews imports and tracks support and COD 
   const approved = await operations(`/vendor-registrations/${application.data.registrationId}/approve`, 'POST', {});
   assert.equal(approved.status, 200, JSON.stringify(approved.data));
   const store = approved.data.storeId;
+
+  const imageOnly = { storeId: store, imageUrl: 'https://res.cloudinary.com/test-cloud/image/upload/product.png', pricePaise: 1750, availableQty: 4 };
+  assert.equal((await operations('/products/store-listing', 'POST', { ...imageOnly, availableQty: -1 })).status, 400);
+  assert.equal((await operations('/products/store-listing', 'POST', { ...imageOnly, imageUrl: '' })).status, 400);
+  const quickAdd = await operations('/products/store-listing', 'POST', imageOnly);
+  assert.equal(quickAdd.status, 201, JSON.stringify(quickAdd.data));
+  assert.equal(quickAdd.data.product.imageUrl, imageOnly.imageUrl);
+  assert.equal(quickAdd.data.product.mrpPaise, imageOnly.pricePaise);
+  assert.ok(quickAdd.data.product.sku && quickAdd.data.product.name);
+  const quickEdit = `/products/${quickAdd.data.product._id}/store-listing`;
+  const change = { ...imageOnly, pricePaise: 1900, availableQty: 7, expectedQty: 4 };
+  assert.equal((await operations(quickEdit, 'PATCH', change)).status, 200);
+  assert.equal((await operations(quickEdit, 'PATCH', change)).status, 409);
+  const listing = await Inventory.findOne({ store, product: quickAdd.data.product._id });
+  assert.equal(listing.availableQty, 7);
+  assert.equal(listing.pricePaise, 1900);
+  assert.equal(listing.mrpPaise, 1900);
 
   const header = 'sku,name,mrpPaise,pricePaise';
   const invalidCsv = `${header}\nADMIN-INVALID,Invalid,100,200`;

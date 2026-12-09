@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { api, formatPaise, productImageUrl, statusBadgeClass } from '../api';
+import { api, formatPaise, productImageUrl, statusBadgeClass, uploadProductImage } from '../api';
+import { ProductImageField } from '../../../ui/ProductImageField';
 import { LocationPicker, type Coordinates } from './LocationPicker';
 import { AdminVendorForm } from './AdminVendorForm';
 
@@ -248,15 +249,13 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
   const [catTe, setCatTe] = useState('');
   const [catSlug, setCatSlug] = useState('');
 
-  const [sku, setSku] = useState('');
-  const [pName, setPName] = useState('');
-  const [pNameTe, setPNameTe] = useState('');
-  const [pCategory, setPCategory] = useState('staples');
-  const [pUnit, setPUnit] = useState('1 kg');
-  const [pPrice, setPPrice] = useState('6000');
-  const [pMrp, setPMrp] = useState('7000');
-  const [pImage, setPImage] = useState('/assets/products/rice.svg');
-  const [priceEdit, setPriceEdit] = useState<{ id: string; price: string; mrp: string } | null>(null);
+  const [pPrice, setPPrice] = useState('');
+  const [pQty, setPQty] = useState('');
+  const [pImage, setPImage] = useState('');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadingEditImage, setUploadingEditImage] = useState(false);
+  const [productSaving, setProductSaving] = useState(false);
+  const [priceEdit, setPriceEdit] = useState<{ id: string; price: string; quantity: string; expectedQty: number; imageUrl: string } | null>(null);
 
   const [csvText, setCsvText] = useState('');
   const [csvPreview, setCsvPreview] = useState<{ hash: string; rows: { line: number; sku: string; name: string; action: string; errors: string[] }[] } | null>(null);
@@ -265,6 +264,8 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
   const [stockStore, setStockStore] = useState('');
   const [stockProduct, setStockProduct] = useState('');
   const [stockQty, setStockQty] = useState('25');
+  const inventoryByProduct = new Map(inventory.filter(row => row.store?._id === stockStore && row.product)
+    .map(row => [row.product._id, row]));
 
   async function load() {
     setError('');
@@ -301,19 +302,22 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
 
   async function addProduct(e: FormEvent) {
     e.preventDefault();
+    if (uploadingImage || productSaving || !stockStore) return;
+    if (!pImage.trim()) { setError('Upload a product image or enter its URL.'); return; }
+    setProductSaving(true);
     setError(''); setNotice('');
     try {
-      await api('/admin/products', {
+      await api('/admin/products/store-listing', {
         method: 'POST',
         body: JSON.stringify({
-          sku, name: pName, nameTe: pNameTe, category: pCategory, unit: pUnit,
-          pricePaise: Number(pPrice), mrpPaise: Number(pMrp), imageUrl: pImage,
+          storeId: stockStore, pricePaise: Math.round(Number(pPrice) * 100), availableQty: Number(pQty), imageUrl: pImage.trim(),
         }),
       });
-      setSku(''); setPName(''); setPNameTe('');
+      setPPrice(''); setPQty(''); setPImage('');
       setNotice('Product created.');
       await load();
     } catch (err: any) { setError(err.message); }
+    finally { setProductSaving(false); }
   }
 
   async function importCsv(e: FormEvent) {
@@ -335,12 +339,17 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
 
   async function savePrice(event: FormEvent) {
     event.preventDefault();
-    if (!priceEdit) return;
+    if (!priceEdit || uploadingEditImage || productSaving || !stockStore) return;
+    setProductSaving(true);
     setError(''); setNotice('');
     try {
-      await api(`/admin/products/${priceEdit.id}`, { method: 'PATCH', body: JSON.stringify({ pricePaise: Number(priceEdit.price), mrpPaise: Number(priceEdit.mrp) }) });
-      setPriceEdit(null); setNotice('Pricing updated.'); await load();
+      await api(`/admin/products/${priceEdit.id}/store-listing`, { method: 'PATCH', body: JSON.stringify({
+        storeId: stockStore, pricePaise: Math.round(Number(priceEdit.price) * 100), availableQty: Number(priceEdit.quantity),
+        expectedQty: priceEdit.expectedQty, imageUrl: priceEdit.imageUrl.trim(),
+      }) });
+      setPriceEdit(null); setNotice('Product updated.'); await load();
     } catch (err: any) { setError(err.message); }
+    finally { setProductSaving(false); }
   }
 
   async function updateStock(e: FormEvent) {
@@ -383,37 +392,46 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
       {section === 'products' && (
         <>
           <form className="card form-grid" onSubmit={addProduct}>
-            <div className="field"><label>SKU</label><input className="input" required value={sku} onChange={e => setSku(e.target.value)} /></div>
-            <div className="field"><label>Name</label><input className="input" required value={pName} onChange={e => setPName(e.target.value)} /></div>
-            <div className="field"><label>Telugu Name</label><input className="input" value={pNameTe} onChange={e => setPNameTe(e.target.value)} /></div>
-            <div className="field"><label>Category</label><input className="input" value={pCategory} onChange={e => setPCategory(e.target.value)} /></div>
-            <div className="field"><label>Pack Size</label><input className="input" value={pUnit} onChange={e => setPUnit(e.target.value)} /></div>
-            <div className="field"><label>Price (paise)</label><input className="input" type="number" value={pPrice} onChange={e => setPPrice(e.target.value)} /></div>
-            <div className="field"><label>MRP (paise)</label><input className="input" type="number" value={pMrp} onChange={e => setPMrp(e.target.value)} /></div>
-            <div className="field"><label>Image Path</label><input className="input" value={pImage} onChange={e => setPImage(e.target.value)} /></div>
-            <div className="field" style={{ justifyContent: 'end' }}><button className="btn btn-primary">Add Product</button></div>
+            <label className="field">Store<select className="select" required value={stockStore} disabled={productSaving || uploadingImage || uploadingEditImage}
+              onChange={event => { setStockStore(event.target.value); setPriceEdit(null); }}>
+              <option value="">Select a store</option>{stores.map(store => <option key={store._id} value={store._id}>{store.name}</option>)}
+            </select></label>
+            <label className="field">Price (₹)<input className="input" type="number" min="0.01" max="1000000" step="0.01" required value={pPrice} onChange={e => setPPrice(e.target.value)} /></label>
+            <label className="field">Quantity<input className="input" type="number" min={0} max={1000000} step={1} required value={pQty} onChange={e => setPQty(e.target.value)} /></label>
+            <div className="field"><ProductImageField value={pImage} onChange={setPImage} upload={uploadProductImage} uploading={uploadingImage}
+              onUploading={setUploadingImage} inputClass="input" resolveImage={productImageUrl} /></div>
+            <div className="field" style={{ justifyContent: 'end' }}><button className="btn btn-primary" disabled={!stockStore || uploadingImage || productSaving}>Add Product</button></div>
+            {!stores.length && <p className="muted" style={{ gridColumn: '1 / -1' }}>Add a store before setting product stock.</p>}
           </form>
           <div className="card table-wrap">
             <table>
-              <thead><tr><th>Image</th><th>Product</th><th>SKU</th><th>Category</th><th>Price / MRP</th><th>Action</th></tr></thead>
+              <thead><tr><th>Image</th><th>Price</th><th>Quantity</th><th>Action</th></tr></thead>
               <tbody>
-                {products.map(p => (
+                {products.map(p => {
+                  const listing = inventoryByProduct.get(p._id);
+                  const price = listing?.pricePaise ?? p.pricePaise;
+                  const quantity = listing?.availableQty ?? 0;
+                  return (
                   <tr key={p._id}>
-                    <td>{p.imageUrl ? <img src={productImageUrl(p.imageUrl)} alt={p.name} width={36} height={36} style={{ borderRadius: 6 }} /> : '—'}</td>
-                    <td><strong>{p.name}</strong><div style={{ fontSize: 11, color: 'var(--muted)' }}>{p.nameTe} • {p.unit}</div></td>
-                    <td>{p.sku}</td>
-                    <td>{p.category}</td>
-                    <td><strong>{formatPaise(p.pricePaise)}</strong> <span style={{ color: 'var(--muted)', textDecoration: 'line-through' }}>{formatPaise(p.mrpPaise)}</span></td>
-                    <td><button className="btn btn-secondary btn-sm" onClick={() => setPriceEdit({ id: p._id, price: String(p.pricePaise), mrp: String(p.mrpPaise) })}>Edit pricing</button></td>
+                    <td>{p.imageUrl ? <img src={productImageUrl(p.imageUrl)} alt="Product" width={64} height={64} style={{ borderRadius: 8, objectFit: 'cover' }} /> : '—'}</td>
+                    <td><strong>{formatPaise(price)}</strong></td>
+                    <td>{quantity}</td>
+                    <td><button className="btn btn-secondary btn-sm" disabled={!stockStore || uploadingEditImage || productSaving} onClick={() => setPriceEdit({
+                      id: p._id, price: (price / 100).toFixed(2), quantity: String(quantity), expectedQty: quantity, imageUrl: p.imageUrl || '',
+                    })}>Edit</button></td>
                   </tr>
-                ))}
+                  );
+                })}
+                {!products.length && <tr><td colSpan={4} className="muted">No products yet.</td></tr>}
               </tbody>
             </table>
           </div>
           {priceEdit && <form className="card form-grid" onSubmit={savePrice}>
-            <label className="field">Price (paise)<input className="input" type="number" min={1} max={priceEdit.mrp} step={1} required value={priceEdit.price} onChange={event => setPriceEdit({ ...priceEdit, price: event.target.value })} /></label>
-            <label className="field">MRP (paise)<input className="input" type="number" min={1} step={1} required value={priceEdit.mrp} onChange={event => setPriceEdit({ ...priceEdit, mrp: event.target.value })} /></label>
-            <button className="btn btn-primary">Save pricing</button><button className="btn btn-secondary" type="button" onClick={() => setPriceEdit(null)}>Cancel</button>
+            <label className="field">Price (₹)<input className="input" type="number" min="0.01" max="1000000" step="0.01" required value={priceEdit.price} onChange={event => setPriceEdit({ ...priceEdit, price: event.target.value })} /></label>
+            <label className="field">Quantity<input className="input" type="number" min={0} max={1000000} step={1} required value={priceEdit.quantity} onChange={event => setPriceEdit({ ...priceEdit, quantity: event.target.value })} /></label>
+            <div className="field"><ProductImageField key={priceEdit.id} value={priceEdit.imageUrl} onChange={imageUrl => setPriceEdit(current => current && { ...current, imageUrl })}
+              upload={uploadProductImage} uploading={uploadingEditImage} onUploading={setUploadingEditImage} inputClass="input" resolveImage={productImageUrl} /></div>
+            <button className="btn btn-primary" disabled={uploadingEditImage || productSaving}>Save product</button><button className="btn btn-secondary" type="button" disabled={uploadingEditImage || productSaving} onClick={() => setPriceEdit(null)}>Cancel</button>
           </form>}
         </>
       )}

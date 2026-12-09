@@ -16,6 +16,7 @@ import {
   Coupon,
   CoverageRequest,
   Inventory,
+  InventoryLog,
   Notification,
   Order,
   Product,
@@ -259,6 +260,55 @@ export function createAdminRouter({ getIo }) {
     } catch (err) {
       next(err);
     }
+  });
+
+  const storeProduct = z.object({
+    storeId: objectId,
+    pricePaise: z.number().int().min(1).max(100_000_000),
+    availableQty: z.number().int().min(0).max(1_000_000),
+    imageUrl: z.string().trim().max(500).refine(value => !value || /^\/assets\/[^/]/.test(value) ||
+      /^https?:\/\//i.test(value) && URL.canParse(value), 'Use an HTTP or HTTPS image URL.'),
+  });
+
+  router.post('/products/store-listing', validate(storeProduct.refine(value => !!value.imageUrl, { path: ['imageUrl'], message: 'Add an image.' })), async (req, res) => {
+    const { storeId, pricePaise, availableQty, imageUrl } = req.body;
+    const product = await runInTransaction(async session => {
+      if (!await Store.exists({ _id: storeId }).session(session)) throw new ApiError(404, 'STORE_NOT_FOUND', 'Store not found.');
+      const reference = randomBytes(8).toString('hex').toUpperCase();
+      const [row] = await Product.create([{ sku: `PRODUCT-${reference}`, name: `Product ${reference}`, imageUrl, pricePaise, mrpPaise: pricePaise }], { session });
+      await Inventory.create([{ store: storeId, product: row._id, pricePaise, mrpPaise: pricePaise, availableQty }], { session });
+      await adminAudit(req, 'product.create', row._id, `Added product with ${availableQty} units at ${pricePaise} paise`, session);
+      return row;
+    });
+    res.status(201).json({ product });
+  });
+
+  router.patch('/products/:id/store-listing', validate(storeProduct.extend({ expectedQty: z.number().int().min(0) })), async (req, res) => {
+    const { storeId, pricePaise, availableQty, expectedQty, imageUrl } = req.body;
+    await runInTransaction(async session => {
+      const product = await Product.findById(req.params.id).session(session);
+      if (!product) throw new ApiError(404, 'PRODUCT_NOT_FOUND', 'Product not found.');
+      if (!await Store.exists({ _id: storeId }).session(session)) throw new ApiError(404, 'STORE_NOT_FOUND', 'Store not found.');
+      const existing = await Inventory.findOne({ store: storeId, product: product._id }).session(session);
+      const before = existing?.availableQty ?? 0;
+      const previousPrice = existing?.pricePaise ?? product.pricePaise;
+      if (availableQty !== expectedQty && before !== expectedQty) throw new ApiError(409, 'STOCK_CHANGED', 'Stock changed. Refresh and try again.');
+      const inventory = existing ?? new Inventory({ store: storeId, product: product._id });
+      if (availableQty !== expectedQty) inventory.availableQty = availableQty;
+      if (!existing || pricePaise !== previousPrice) {
+        inventory.pricePaise = pricePaise;
+        inventory.mrpPaise = Math.max(pricePaise, inventory.mrpPaise ?? product.mrpPaise);
+      }
+      await inventory.save({ session });
+      if (product.imageUrl !== imageUrl) {
+        product.imageUrl = imageUrl;
+        await product.save({ session });
+      }
+      if (inventory.availableQty !== before) await InventoryLog.create([{ store: storeId, product: product._id, changeType: 'adjustment',
+        quantityBefore: before, quantityAfter: inventory.availableQty, quantityChange: inventory.availableQty - before, actorId: req.user.id }], { session });
+      await adminAudit(req, 'product.update', product._id, `Store price ${previousPrice} → ${pricePaise} paise, quantity ${before} → ${inventory.availableQty}`, session);
+    });
+    res.json({ ok: true });
   });
 
   router.patch('/products/:id', requireRole('admin'), validate(productSchema.partial()), async (req, res, next) => {

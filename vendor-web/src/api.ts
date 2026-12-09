@@ -1,5 +1,6 @@
 import { io } from 'socket.io-client';
 import { HOSTED_API_BASE } from '../../config/api';
+import { sendProductImage } from '../../ui/ProductImageField';
 
 /** API client for vendor-web */
 
@@ -8,6 +9,10 @@ const SOCKET_ORIGIN = import.meta.env.VITE_SOCKET_ORIGIN || new URL(BASE, window
 
 function getToken(): string | null {
   return localStorage.getItem('vendor_token');
+}
+
+export function uploadProductImage(file: File): Promise<string> {
+  return sendProductImage(BASE, getToken(), file);
 }
 
 export function setToken(t: string) { localStorage.setItem('vendor_token', t); }
