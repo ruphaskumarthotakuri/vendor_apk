@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import mongoose from 'mongoose';
@@ -36,7 +35,7 @@ let baseUrl;
 let io;
 let replset;
 
-test('Admin and vendor product image uploads are authorized, validated, and signed', async t => {
+test('Admin and vendor product image uploads validate files and keep Cloudinary authentication on the backend', async t => {
   const admin = await User.create({ email: 'image-admin@example.test', role: 'admin' });
   const vendor = await User.create({ email: 'image-vendor@example.test', role: 'vendor' });
   const customer = await User.create({ email: 'image-customer@example.test', role: 'customer' });
@@ -47,17 +46,19 @@ test('Admin and vendor product image uploads are authorized, validated, and sign
   t.after(() => { config.cloudinary = originalConfig; });
   const originalFetch = globalThis.fetch;
   let uploads = 0;
+  let cloudinaryStatus = 200;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (!String(url).startsWith('https://api.cloudinary.com/')) return originalFetch(url, options);
     assert.equal(url, 'https://api.cloudinary.com/v1_1/test-cloud/image/upload');
     assert.equal(options.method, 'POST');
     const form = options.body;
     assert.equal(form.get('asset_folder'), 'culgphg6');
-    assert.equal(form.get('api_key'), '1234');
+    assert.equal(options.headers.Authorization, `Basic ${Buffer.from('1234:test-secret').toString('base64')}`);
+    assert.equal(form.has('api_key'), false);
     assert.equal(form.has('api_secret'), false);
     assert.deepEqual(Buffer.from(await form.get('file').arrayBuffer()), png);
-    const source = `allowed_formats=jpg,jpeg,png,webp&asset_folder=culgphg6&overwrite=false&timestamp=${form.get('timestamp')}test-secret`;
-    assert.equal(form.get('signature'), createHash('sha256').update(source).digest('hex'));
+    assert.equal(form.get('allowed_formats'), 'jpg,jpeg,png,webp');
+    if (cloudinaryStatus !== 200) return Response.json({ error: { message: 'private upstream details' } }, { status: cloudinaryStatus });
     uploads++;
     return Response.json({ secure_url: imageUrl });
   });
@@ -78,6 +79,14 @@ test('Admin and vendor product image uploads are authorized, validated, and sign
     assert.deepEqual(await response.json(), { imageUrl });
   }
   assert.equal(uploads, 2);
+  for (const [upstream, status, code] of [[401, 502, 'CLOUDINARY_AUTH_REJECTED'], [404, 502, 'CLOUDINARY_CLOUD_NOT_FOUND'], [429, 503, 'CLOUDINARY_RATE_LIMIT']]) {
+    cloudinaryStatus = upstream;
+    const response = await upload(admin);
+    assert.equal(response.status, status);
+    const result = await response.json();
+    assert.equal(result.error.code, code);
+    assert.doesNotMatch(result.error.message, /private upstream details/);
+  }
 });
 
 async function api(path, { method = 'GET', token, headers = {}, body } = {}) {

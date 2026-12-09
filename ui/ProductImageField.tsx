@@ -47,9 +47,10 @@ export function ProductImageField({ value, onChange, upload, uploading, onUpload
     }
   }
 
-  return <div style={{ display: 'grid', gap: 8 }}>
+  const inputStyle = { width: '100%', minWidth: 0 };
+  return <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 8, minWidth: 0 }}>
     <label htmlFor={`${id}-file`}>Upload product image</label>
-    <input id={`${id}-file`} type="file" accept={formats.join(',')} className={inputClass} disabled={uploading}
+    <input id={`${id}-file`} type="file" accept={formats.join(',')} className={inputClass} style={inputStyle} disabled={uploading}
       aria-describedby={`${id}-status`} onChange={event => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = '';
@@ -60,7 +61,7 @@ export function ProductImageField({ value, onChange, upload, uploading, onUpload
     {/^https?:\/\//i.test(preview) && brokenImage !== preview && <img src={preview} alt="Product image preview"
       onError={() => setBrokenImage(preview)} style={{ width: 96, height: 96, borderRadius: 8, objectFit: 'cover' }} />}
     <label htmlFor={`${id}-url`}>Or enter an image URL</label>
-    <input id={`${id}-url`} className={inputClass} type="text" inputMode="url" value={value} maxLength={500} disabled={uploading}
+    <input id={`${id}-url`} className={inputClass} style={inputStyle} type="text" inputMode="url" value={value} maxLength={500} disabled={uploading}
       onChange={event => { setError(''); onChange(event.target.value); }} />
   </div>;
 }

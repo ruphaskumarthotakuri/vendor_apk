@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { config } from '../config.js';
 import { ApiError } from '../domain.js';
 
@@ -22,29 +21,41 @@ export async function uploadProductImage(req, res) {
     throw new ApiError(503, 'IMAGE_UPLOAD_UNAVAILABLE', 'Image uploads are not configured. You can enter an image URL.');
   }
 
-  const parameters = { allowed_formats: 'jpg,jpeg,png,webp', asset_folder: folder, overwrite: 'false', timestamp: String(Math.floor(Date.now() / 1000)) };
-  const signatureInput = Object.entries(parameters).map(([key, value]) => `${key}=${value}`).join('&');
-  const signature = createHash('sha256').update(signatureInput + apiSecret).digest('hex');
   const body = new FormData();
-  for (const [key, value] of Object.entries({ ...parameters, api_key: apiKey, signature })) body.set(key, value);
+  body.set('allowed_formats', 'jpg,jpeg,png,webp');
+  body.set('asset_folder', folder);
+  body.set('overwrite', 'false');
   body.set('file', new Blob([req.body], { type: mime }), `product.${mime === 'image/jpeg' ? 'jpg' : mime.split('/')[1]}`);
 
   let result;
   try {
     const response = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
       method: 'POST', body, signal: AbortSignal.timeout(20_000), redirect: 'error',
+      headers: { Authorization: `Basic ${Buffer.from(`${apiKey}:${apiSecret}`).toString('base64')}` },
     });
     if (!response.ok) {
-      if (response.status === 400 || response.status === 415) {
-        throw new ApiError(422, 'IMAGE_REJECTED', 'Cloudinary could not process this image. Choose another JPG, PNG, or WebP.');
+      console.warn('Cloudinary product image upload rejected', { status: response.status });
+      await response.body?.cancel().catch(() => {});
+      if (response.status === 401 || response.status === 403) {
+        throw new ApiError(502, 'CLOUDINARY_AUTH_REJECTED', 'Cloudinary rejected the upload credentials or permissions. Check that the cloud name, API key, and API secret belong to the same Cloudinary environment.');
       }
-      console.error('Cloudinary image upload returned HTTP', response.status);
-      throw new Error('Cloudinary request failed');
+      if (response.status === 404) {
+        throw new ApiError(502, 'CLOUDINARY_CLOUD_NOT_FOUND', 'Cloudinary could not find the upload endpoint. Check the cloud name in the backend settings.');
+      }
+      if (response.status === 429) {
+        throw new ApiError(503, 'CLOUDINARY_RATE_LIMIT', 'Cloudinary is limiting uploads. Try again in a minute.');
+      }
+      if (response.status === 400 || response.status === 415) {
+        throw new ApiError(422, 'IMAGE_REJECTED', 'Cloudinary rejected the file or upload settings. Try another JPG, PNG, or WebP, then check the upload folder if it still fails.');
+      }
+      throw new ApiError(502, 'IMAGE_UPLOAD_FAILED', 'Cloudinary could not complete the upload. Try again or enter an image URL.');
     }
     result = await response.json();
   } catch (err) {
     if (err instanceof ApiError) throw err;
-    throw new ApiError(502, 'IMAGE_UPLOAD_FAILED', 'Image upload failed. Try again or enter an image URL.');
+    console.warn('Cloudinary product image request failed', { name: err.name, code: err.cause?.code });
+    if (err.name === 'TimeoutError') throw new ApiError(504, 'CLOUDINARY_TIMEOUT', 'Cloudinary took too long to respond. Try again.');
+    throw new ApiError(502, 'IMAGE_UPLOAD_FAILED', 'The backend could not complete the Cloudinary request. Try again or enter an image URL.');
   }
   if (typeof result?.secure_url !== 'string' || !result.secure_url.startsWith(`https://res.cloudinary.com/${cloudName}/image/upload/`) || result.secure_url.length > 500) {
     throw new ApiError(502, 'IMAGE_UPLOAD_FAILED', 'Cloudinary did not return a usable image URL.');
