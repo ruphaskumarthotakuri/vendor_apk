@@ -1,34 +1,16 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { api, formatPaise, productImageUrl, statusBadgeClass, uploadProductImage } from '../api';
 import { ProductImageField } from '../../../ui/ProductImageField';
-import { LocationPicker, type Coordinates } from './LocationPicker';
 import { AdminVendorForm } from './AdminVendorForm';
 
-export function VillagesVendorsStoresPage({ section }: { section: 'villages' | 'vendors' | 'stores' | 'service-areas' }) {
+export function VillagesVendorsStoresPage({ section }: { section: 'villages' | 'vendors' | 'stores' }) {
   const [villages, setVillages] = useState<any[]>([]);
   const [vendors, setVendors] = useState<any[]>([]);
   const [stores, setStores] = useState<any[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  // Form states
-  const [vName, setVName] = useState('');
-  const [vDistrict, setVDistrict] = useState('');
-  const [vPinCode, setVPinCode] = useState('');
-  const [vPoint, setVPoint] = useState<Coordinates | null>(null);
-  const [pinEdits, setPinEdits] = useState<Record<string, string>>({});
   const [commissionEdits, setCommissionEdits] = useState<Record<string, string>>({});
-
-  const [sName, setSName] = useState('');
-  const [sVillageId, setSVillageId] = useState('');
-  const [sVendorId, setSVendorId] = useState('');
-  const [sRadius, setSRadius] = useState('2500');
-  const [sPoint, setSPoint] = useState<Coordinates | null>(null);
-  const [areaStore, setAreaStore] = useState('');
-  const [areaPoint, setAreaPoint] = useState<Coordinates | null>(null);
-  const [areaRadius, setAreaRadius] = useState('');
-  const [editVillage, setEditVillage] = useState('');
-  const [villagePoint, setVillagePoint] = useState<Coordinates | null>(null);
 
   async function load() {
     setError('');
@@ -41,8 +23,6 @@ export function VillagesVendorsStoresPage({ section }: { section: 'villages' | '
       setVillages(v.villages);
       setVendors(ven.vendors);
       setStores(s.stores);
-      if (!sVillageId && v.villages.length) setSVillageId(v.villages[0]._id);
-      if (!sVendorId && ven.vendors.length) setSVendorId(ven.vendors[0]._id);
     } catch (err: any) {
       setError(err.message);
     }
@@ -50,55 +30,7 @@ export function VillagesVendorsStoresPage({ section }: { section: 'villages' | '
 
   useEffect(() => { load(); }, [section]);
 
-  async function createVillage(e: FormEvent) {
-    e.preventDefault();
-    if (!vPoint) { setError('Choose a village location on the map.'); return; }
-    setError(''); setNotice('');
-    try {
-      await api('/admin/villages', {
-        method: 'POST',
-        body: JSON.stringify({ name: vName, district: vDistrict, pinCode: vPinCode, coordinates: vPoint }),
-      });
-      setVName(''); setVDistrict(''); setVPinCode(''); setVPoint(null);
-      setNotice('Village created.');
-      await load();
-    } catch (err: any) { setError(err.message); }
-  }
-
-  async function createStore(e: FormEvent) {
-    e.preventDefault();
-    if (!sPoint) { setError('Choose a store location on the map.'); return; }
-    setError(''); setNotice('');
-    try {
-      await api('/admin/stores', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: sName,
-          villageId: sVillageId,
-          vendorId: sVendorId,
-          radiusMetres: Math.min(3000, Number(sRadius) || 2500),
-          coordinates: sPoint,
-        }),
-      });
-      setSName(''); setSPoint(null);
-      setNotice('Store created.');
-      await load();
-    } catch (err: any) { setError(err.message); }
-  }
-
-  async function updateRadius(storeId: string, radiusMetres: number) {
-    setError(''); setNotice('');
-    try {
-      await api(`/admin/stores/${storeId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ radiusMetres: Math.min(3000, Math.max(100, radiusMetres)) }),
-      });
-      setNotice('Service area updated.');
-      await load();
-    } catch (err: any) { setError(err.message); }
-  }
-
-  async function updateSetting(path: string, value: { pinCode: string } | { commissionPercent: number } | { coordinates: Coordinates; radiusMetres?: number }) {
+  async function updateSetting(path: string, value: { commissionPercent: number }) {
     setError(''); setNotice('');
     try {
       await api(path, { method: 'PATCH', body: JSON.stringify(value) });
@@ -107,54 +39,33 @@ export function VillagesVendorsStoresPage({ section }: { section: 'villages' | '
     } catch (err: any) { setError(err.message); }
   }
 
-  const previewStore = stores.find(store => store._id === areaStore);
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {error && <div className="alert alert-error">{error}</div>}
       {notice && <div className="alert alert-success">{notice}</div>}
 
       {section === 'villages' && (
-        <>
-          <form className="card form-grid" onSubmit={createVillage}>
-            <div className="field"><label>Village Name</label><input className="input" required value={vName} onChange={e => setVName(e.target.value)} /></div>
-            <div className="field"><label>District</label><input className="input" value={vDistrict} onChange={e => setVDistrict(e.target.value)} /></div>
-            <div className="field"><label htmlFor="village-pin">PIN code</label><input id="village-pin" className="input" inputMode="numeric" pattern="[1-9][0-9]{5}" maxLength={6} value={vPinCode} onChange={e => setVPinCode(e.target.value)} /></div>
-            <LocationPicker value={vPoint} onChange={setVPoint} label="Village center" />
-            <div className="field" style={{ justifyContent: 'end' }}><button className="btn btn-primary">Add Village</button></div>
-          </form>
-          <div className="card table-wrap">
-            <table>
-              <thead><tr><th>Name</th><th>District</th><th>Location</th><th>PIN code</th><th>Status</th></tr></thead>
-              <tbody>
-                {villages.map(v => (
-                  <tr key={v._id}>
-                    <td><strong>{v.name}</strong></td>
-                    <td>{v.district || '—'}</td>
-                    <td><button className="btn btn-secondary btn-sm" onClick={() => { setEditVillage(v._id); setVillagePoint(v.center?.coordinates ?? null); }}>Edit location</button></td>
-                    <td><form className="row gap-sm" onSubmit={event => { event.preventDefault(); void updateSetting(`/admin/villages/${v._id}`, { pinCode: pinEdits[v._id] ?? v.pinCode ?? '' }); }}>
-                      <input className="input" aria-label={`PIN code for ${v.name}`} inputMode="numeric" pattern="[1-9][0-9]{5}" maxLength={6} value={pinEdits[v._id] ?? v.pinCode ?? ''} onChange={event => setPinEdits({ ...pinEdits, [v._id]: event.target.value })} />
-                      <button className="btn btn-secondary btn-sm" disabled={pinEdits[v._id] === undefined || pinEdits[v._id] === (v.pinCode || '')}>Save</button>
-                    </form></td>
-                    <td><span className={statusBadgeClass(v.active ? 'delivered' : 'cancelled')}>{v.active ? 'Active' : 'Inactive'}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {editVillage && <form className="card form-grid" onSubmit={event => {
-            event.preventDefault(); if (villagePoint) void updateSetting(`/admin/villages/${editVillage}`, { coordinates: villagePoint });
-          }}>
-            <LocationPicker key={editVillage} value={villagePoint} onChange={setVillagePoint} label="Saved village center" />
-            <button className="btn btn-primary" disabled={!villagePoint}>Save village location</button>
-            <button className="btn btn-secondary" type="button" onClick={() => setEditVillage('')}>Close</button>
-          </form>}
-        </>
+        <div className="card table-wrap">
+          <table>
+            <thead><tr><th>Name</th><th>District</th><th>PIN code</th><th>Availability</th></tr></thead>
+            <tbody>
+              {villages.map(village => (
+                <tr key={village._id}>
+                  <td><strong>{village.name}</strong></td>
+                  <td>{village.district || '—'}</td>
+                  <td>{village.pinCode || '—'}</td>
+                  <td><span className={statusBadgeClass(village.available ? 'delivered' : 'cancelled')}>{village.available ? 'Available' : 'Unavailable'}</span></td>
+                </tr>
+              ))}
+              {!villages.length && <tr><td colSpan={4} className="muted">No villages registered yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
       )}
 
       {section === 'vendors' && (
         <>
-          <AdminVendorForm villages={villages} onSaved={() => setNotice('Application submitted. Open Vendor Approvals to approve it.')} />
+          <AdminVendorForm onSaved={() => setNotice('Application submitted. Open Vendor Approvals to approve it.')} />
           <div className="card table-wrap">
             <table>
               <thead><tr><th>Vendor</th><th>Phone</th><th>Commission (%)</th><th>Status</th></tr></thead>
@@ -176,62 +87,24 @@ export function VillagesVendorsStoresPage({ section }: { section: 'villages' | '
         </>
       )}
 
-      {(section === 'stores' || section === 'service-areas') && (
-        <>
-          {section === 'service-areas' && <form className="card form-grid" onSubmit={event => {
-            event.preventDefault(); if (areaPoint) void updateSetting(`/admin/stores/${areaStore}`, { coordinates: areaPoint, radiusMetres: Number(areaRadius) });
-          }}>
-            <label className="field">Store coverage<select className="select" value={areaStore} onChange={event => {
-              const store = stores.find(item => item._id === event.target.value);
-              setAreaStore(event.target.value); setAreaPoint(store?.location?.coordinates ?? null); setAreaRadius(store ? String(store.radiusMetres) : '');
-            }}>
-              <option value="">Choose a store</option>{stores.map(store => <option key={store._id} value={store._id}>{store.name}</option>)}
-            </select></label>
-            {previewStore && <><label className="field">Delivery radius (metres)<input className="input" type="number" min={100} max={3000} required value={areaRadius} onChange={event => setAreaRadius(event.target.value)} /></label>
-              <LocationPicker key={previewStore._id} value={areaPoint} onChange={setAreaPoint} radius={Math.min(3000, Math.max(100, Number(areaRadius) || 100))} label="Delivery area" />
-              <button className="btn btn-primary" disabled={!areaPoint}>Save service area</button></>}
-          </form>}
-          {section === 'stores' && (
-            <form className="card form-grid" onSubmit={createStore}>
-              <div className="field"><label>Store Name</label><input className="input" required value={sName} onChange={e => setSName(e.target.value)} /></div>
-              <div className="field">
-                <label>Village</label>
-                <select className="select" value={sVillageId} onChange={e => setSVillageId(e.target.value)}>
-                  {villages.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
-                </select>
-              </div>
-              <div className="field">
-                <label>Vendor</label>
-                <select className="select" value={sVendorId} onChange={e => setSVendorId(e.target.value)}>
-                  {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
-                </select>
-              </div>
-              <div className="field"><label>Radius (m, max 3000)</label><input className="input" type="number" max={3000} min={100} value={sRadius} onChange={e => setSRadius(e.target.value)} /></div>
-              <LocationPicker value={sPoint} onChange={setSPoint} radius={Math.min(3000, Math.max(100, Number(sRadius) || 2500))} label="Store location and delivery radius" />
-              <div className="field" style={{ justifyContent: 'end' }}><button className="btn btn-primary">Add Store</button></div>
-            </form>
-          )}
-          <div className="card table-wrap">
-            <table>
-              <thead><tr><th>Store</th><th>Radius (max 3000m)</th><th>Active / Max Orders</th><th>Delivery Fee</th><th>Action</th></tr></thead>
-              <tbody>
-                {stores.map(s => (
-                  <tr key={s._id}>
-                    <td><strong>{s.name}</strong></td>
-                    <td>{s.radiusMetres} m</td>
-                    <td>{s.activeOrderCount} / {s.maxActiveOrders}</td>
-                    <td>{formatPaise(s.deliveryPolicy?.deliveryPaise)}</td>
-                    <td>
-                      <button className="btn btn-secondary" onClick={() => updateRadius(s._id, s.radiusMetres === 3000 ? 2000 : 3000)}>
-                        Set {s.radiusMetres === 3000 ? '2000m' : '3000m'}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
+      {section === 'stores' && (
+        <div className="card table-wrap">
+          <table>
+            <thead><tr><th>Store</th><th>Village</th><th>Active / Max Orders</th><th>Delivery Fee</th><th>Availability</th></tr></thead>
+            <tbody>
+              {stores.map(store => (
+                <tr key={store._id}>
+                  <td><strong>{store.name}</strong></td>
+                  <td>{villages.find(village => village._id === store.village)?.name || '—'}</td>
+                  <td>{store.activeOrderCount} / {store.maxActiveOrders}</td>
+                  <td>{formatPaise(store.deliveryPolicy?.deliveryPaise)}</td>
+                  <td><span className={statusBadgeClass(store.active ? 'delivered' : 'cancelled')}>{store.active ? 'Available' : 'Unavailable'}</span></td>
+                </tr>
+              ))}
+              {!stores.length && <tr><td colSpan={5} className="muted">No stores registered yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );

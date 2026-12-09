@@ -37,6 +37,7 @@ const userSchema = new Schema({
 }, { timestamps: true });
 
 const villageSchema = new Schema({
+  registrationKey: { type: String, unique: true, sparse: true, select: false },
   name: { type: String, required: true, trim: true },
   district: { type: String, trim: true, default: '' },
   state: { type: String, trim: true, default: '' },
@@ -380,6 +381,7 @@ const vendorRegistrationSchema = new Schema({
   shopCategory: { type: String, trim: true, default: 'grocery' },
   shopAddress: { type: String, trim: true, default: '' },
   villageName: { type: String, trim: true, default: '' },
+  district: { type: String, trim: true, default: '' },
   village: { type: Schema.Types.ObjectId, ref: 'Village' },
   pinCode: { type: String, trim: true, default: '' },
   coordinates: { type: [Number], default: [] },

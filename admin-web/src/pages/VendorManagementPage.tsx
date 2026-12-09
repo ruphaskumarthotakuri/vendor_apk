@@ -116,11 +116,11 @@ export function VendorManagementPage({ section }: { section: 'vendor-approvals' 
                   <td>
                     {r.status === 'pending' && (
                       <div className="row gap-sm">
-                        {!r.village && <select className="input" aria-label={`Village for ${r.shopName}`} value={selection[r._id]?.villageId || ''} onChange={event => setSelection({ ...selection, [r._id]: { ...selection[r._id], villageId: event.target.value } })}>
+                        {!r.village && !(r.villageName && r.district && r.pinCode && r.coordinates?.length === 2) && <select className="input" aria-label={`Village for ${r.shopName}`} value={selection[r._id]?.villageId || ''} onChange={event => setSelection({ ...selection, [r._id]: { ...selection[r._id], villageId: event.target.value } })}>
                           <option value="">Choose village</option>{villages.map(v => <option key={v._id} value={v._id}>{v.name}{v.district ? `, ${v.district}` : ''}</option>)}
                         </select>}
                         {!r.email && <input className="input" type="email" aria-label={`Email for ${r.shopName}`} value={selection[r._id]?.email || ''} onChange={event => setSelection({ ...selection, [r._id]: { ...selection[r._id], email: event.target.value } })} />}
-                        <button className="btn btn-primary btn-sm" disabled={busy || !(r.village || selection[r._id]?.villageId) || !(r.email || selection[r._id]?.email)} onClick={() => act(`/admin/vendor-registrations/${r._id}/approve`, selection[r._id])}>Approve</button>
+                        <button className="btn btn-primary btn-sm" disabled={busy || !(r.village || selection[r._id]?.villageId || (r.villageName && r.district && r.pinCode && r.coordinates?.length === 2)) || !(r.email || selection[r._id]?.email)} onClick={() => act(`/admin/vendor-registrations/${r._id}/approve`, selection[r._id])}>Approve</button>
                         <button className="btn btn-danger btn-sm" onClick={() => act(`/admin/vendor-registrations/${r._id}/reject`, { reason: 'Incomplete details' })}>Reject</button>
                       </div>
                     )}

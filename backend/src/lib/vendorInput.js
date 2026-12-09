@@ -19,7 +19,10 @@ const optionalText = (max) => text(max).default('');
 export const registration = z.object({
   ownerName: text(120).min(1), phone, email: text(254).toLowerCase().email(), password: vendorPassword,
   shopName: text(120).min(1), shopCategory: z.enum(['grocery', 'vegetables', 'dairy', 'supermarket']).default('grocery'),
-  shopAddress: text(350).min(1), villageId: objectId, pinCode: pinCode.default(''), coordinates: coordinates.optional(),
+  shopAddress: text(350).min(1), villageId: objectId.optional(), villageName: optionalText(120), district: optionalText(120),
+  pinCode: pinCode.default(''), coordinates: coordinates.optional(),
+}).refine(data => data.villageId || (data.villageName && data.district && data.pinCode && data.coordinates), {
+  path: ['villageName'], message: 'Enter the village, district, PIN code, and shop location.',
 });
 
 export const bankDetailsInput = z.object({

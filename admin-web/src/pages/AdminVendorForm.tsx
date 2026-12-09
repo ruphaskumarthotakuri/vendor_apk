@@ -3,10 +3,10 @@ import { api } from '../api';
 import { LocationPicker, type Coordinates } from './LocationPicker';
 
 const blank = { ownerName: '', phone: '', shopName: '', shopCategory: 'grocery', email: '', password: '', confirmation: '',
-  villageId: '', pinCode: '', shopAddress: '' };
-type Village = { _id: string; name: string; district?: string; pinCode?: string; active: boolean };
+  villageName: '', district: '', pinCode: '', shopAddress: '' };
+type Village = { name: string; district?: string; pinCode?: string };
 
-export function AdminVendorForm({ villages, onSaved }: { villages: Village[]; onSaved: () => void }) {
+export function AdminVendorForm({ onSaved }: { onSaved: () => void }) {
   const [form, setForm] = useState(blank);
   const [point, setPoint] = useState<Coordinates | null>(null);
   const [locationMessage, setLocationMessage] = useState('');
@@ -23,10 +23,11 @@ export function AdminVendorForm({ villages, onSaved }: { villages: Village[]; on
     try {
       const { village } = await api<{ village: Village }>('/vendor/registration-location', { method: 'POST', body: JSON.stringify({ coordinates: location }) });
       if (version !== lookup.current) return;
-      setForm(current => ({ ...current, villageId: village._id, pinCode: village.pinCode || current.pinCode,
+      setForm(current => ({ ...current, villageName: current.villageName || village.name, district: current.district || village.district || '',
+        pinCode: current.pinCode || village.pinCode || '',
         shopAddress: current.shopAddress || [village.name, village.district].filter(Boolean).join(', ') }));
       setLocationMessage('Village detected. Confirm the PIN and the exact shop address.');
-    } catch (err) { if (version === lookup.current) setLocationMessage(err instanceof Error ? err.message : 'Select a village manually.'); }
+    } catch { if (version === lookup.current) setLocationMessage('Shop location saved. Enter the village, district, and PIN code.'); }
     finally { if (version === lookup.current) setDetecting(false); }
   }
 
@@ -60,17 +61,13 @@ export function AdminVendorForm({ villages, onSaved }: { villages: Village[]; on
     {input('email', 'Email', { required: true, type: 'email', autoComplete: 'off', maxLength: 254 })}
     {input('password', 'Choose password', { required: true, type: 'password', autoComplete: 'new-password', minLength: 10, maxLength: 128 })}
     {input('confirmation', 'Confirm password', { required: true, type: 'password', autoComplete: 'new-password', minLength: 10, maxLength: 128 })}
-    <label className="field">Village name<select className="select" value={form.villageId} required onChange={event => {
-      const village = villages.find(row => row._id === event.target.value);
-      lookup.current++; setDetecting(false); setLocationMessage('');
-      setPoint(null);
-      setForm(current => ({ ...current, villageId: event.target.value, pinCode: village?.pinCode ?? '' }));
-    }}><option value="">Select a village</option>{villages.filter(village => village.active).map(village => <option key={village._id} value={village._id}>{village.name}{village.district && `, ${village.district}`}</option>)}</select></label>
-    {input('pinCode', 'PIN code', { inputMode: 'numeric', pattern: '[1-9][0-9]{5}', maxLength: 6 })}
+    {input('villageName', 'Village name', { required: true, maxLength: 120 })}
+    {input('district', 'District', { required: true, maxLength: 120 })}
+    {input('pinCode', 'PIN code', { required: true, inputMode: 'numeric', pattern: '[1-9][0-9]{5}', maxLength: 6 })}
     {input('shopAddress', 'Shop address', { required: true, maxLength: 350 })}
     <LocationPicker value={point} onChange={location => void detect(location)} />
     {locationMessage && <p className="muted" role="status" style={{ gridColumn: '1 / -1' }}>{locationMessage}</p>}
-    <div className="field" style={{ justifyContent: 'end' }}><button className="btn btn-primary" disabled={busy || detecting || !villages.some(village => village.active)}>Submit for approval</button></div>
-    {!villages.some(village => village.active) && <p className="muted" style={{ gridColumn: '1 / -1' }}>Add an active village before registering a shop.</p>}
+    <div className="field" style={{ justifyContent: 'end' }}><button className="btn btn-primary" disabled={busy || detecting || !point}>Submit for approval</button></div>
+    {!point && <p className="muted" style={{ gridColumn: '1 / -1' }}>Choose the shop location before submitting.</p>}
   </form>;
 }

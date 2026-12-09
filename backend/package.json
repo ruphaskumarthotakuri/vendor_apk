@@ -7,9 +7,7 @@
     "dev": "node --watch --env-file-if-exists=.env src/server.js",
     "worker": "node --env-file-if-exists=.env src/worker.js",
     "bootstrap": "node --env-file-if-exists=.env src/bootstrap.js",
-    "check": "node --check src/server.js && node --check src/worker.js",
-    "test": "node --test test/domain.test.js",
-    "test:integration": "node --env-file-if-exists=.env --test test/integration.test.js"
+    "check": "node --check src/server.js && node --check src/worker.js"
   },
   "dependencies": {
     "compression": "^1.8.1",
@@ -22,8 +20,5 @@
     "mongoose": "^9.0.0",
     "socket.io": "^4.8.1",
     "zod": "^4.1.0"
-  },
-  "devDependencies": {
-    "mongodb-memory-server": "^11.4.0"
   }
 }

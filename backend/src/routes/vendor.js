@@ -42,7 +42,8 @@ export function createVendorRouter({ getIo = () => null } = {}) {
       $geometry: { type: 'Point', coordinates: req.body.coordinates }, $maxDistance: MAX_RADIUS,
     } } }).select('name district state pinCode').lean();
     if (!near) throw new ApiError(404, 'VILLAGE_NOT_FOUND', 'No supported village was found nearby. Select your village manually.');
-    res.json({ village: near });
+    const available = Boolean(await Store.exists({ village: near._id, active: true }));
+    res.json({ village: near, available });
   });
 
   router.post('/register', validate(registration), registerVendor);
@@ -364,17 +365,26 @@ async function writeStock(req, updates) {
 export async function registerVendor(req, res, next) {
   try {
     const { villageId, password, ...input } = req.body;
-    const village = await Village.findOne({ _id: villageId, active: true }).lean();
-    if (!village) throw new ApiError(400, 'VILLAGE_NOT_FOUND', 'Select an active village.');
-    if (input.coordinates && distanceMetres(input.coordinates, village.center.coordinates) > MAX_RADIUS) {
+    const village = villageId
+      ? await Village.findOne({ _id: villageId, active: true }).lean()
+      : await Village.findOne(registrationVillageFilter(input)).lean();
+    if ((villageId && !village) || village?.active === false) throw new ApiError(400, 'VILLAGE_NOT_FOUND', 'Select an active village.');
+    if (village && input.coordinates && distanceMetres(input.coordinates, village.center.coordinates) > MAX_RADIUS) {
       throw new ApiError(400, 'VILLAGE_MISMATCH', 'The detected location is outside the selected village area.');
     }
     const identity = { $or: [{ phone: { $in: riderPhoneAliases(input.phone) } }, { email: input.email }] };
     if (await VendorRegistration.exists(identity) || await User.exists(identity)) {
       throw new ApiError(409, 'DUPLICATE_RESOURCE', 'This email or mobile number is already in use.');
     }
-    const reg = await VendorRegistration.create({ ...input, village: village._id, villageName: village.name,
-      pinCode: input.pinCode || village.pinCode, identityPhone: input.phone, identityEmail: input.email, passwordHash: hashPassword(password) });
-    res.status(201).json({ ok: true, registrationId: reg._id, status: reg.status });
+    const available = village ? Boolean(await Store.exists({ village: village._id, active: true })) : false;
+    const reg = await VendorRegistration.create({ ...input, village: village?._id, villageName: village?.name || input.villageName,
+      district: village?.district || input.district, pinCode: input.pinCode || village?.pinCode,
+      identityPhone: input.phone, identityEmail: input.email, passwordHash: hashPassword(password) });
+    res.status(201).json({ ok: true, registrationId: reg._id, status: reg.status, available });
   } catch (err) { next(err); }
+}
+
+export function registrationVillageFilter({ villageName, district, pinCode }) {
+  const exact = value => new RegExp(`^${escapeSearch(value)}$`, 'i');
+  return { name: exact(villageName), district: exact(district), pinCode };
 }

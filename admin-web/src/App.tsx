@@ -36,7 +36,6 @@ type NavKey =
   | 'villages'
   | 'vendors'
   | 'stores'
-  | 'service-areas'
   | 'vendor-approvals'
   | 'settlements'
   | 'categories'
@@ -69,7 +68,6 @@ const NAV_GROUPS: { label: string; items: { key: NavKey; title: string; icon: an
       { key: 'villages', title: 'Villages', icon: MapPin },
       { key: 'vendors', title: 'Vendors', icon: Users },
       { key: 'stores', title: 'Stores', icon: StoreIcon },
-      { key: 'service-areas', title: 'Service Areas', icon: Compass },
       { key: 'vendor-approvals', title: 'Vendor Approvals', icon: Shield },
       { key: 'settlements', title: 'Settlements', icon: BarChart3 },
     ],
@@ -210,7 +208,7 @@ export function App() {
           {(activeNav === 'dashboard' || activeNav === 'orders') && (
             <OrdersWorkspace mode={activeNav} refreshTick={refreshTick} />
           )}
-          {(activeNav === 'villages' || activeNav === 'vendors' || activeNav === 'stores' || activeNav === 'service-areas') && (
+          {(activeNav === 'villages' || activeNav === 'vendors' || activeNav === 'stores') && (
             <VillagesVendorsStoresPage section={activeNav} />
           )}
           {(activeNav === 'vendor-approvals' || activeNav === 'settlements') && (

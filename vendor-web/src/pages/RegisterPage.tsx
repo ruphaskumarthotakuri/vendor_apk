@@ -1,67 +1,64 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { LocateFixed } from 'lucide-react';
-import { api, RegistrationVillage } from '../api';
+import { api } from '../api';
 import { useToast } from '../App';
 
 export default function RegisterPage({ onBack }: { onBack: () => void }) {
   const { showToast } = useToast();
   const [form, setForm] = useState({
     ownerName: '', phone: '', email: '', shopName: '', shopCategory: 'grocery',
-    shopAddress: '', villageId: '', pinCode: '', password: '', confirmPassword: '',
+    shopAddress: '', villageName: '', district: '', pinCode: '', password: '', confirmPassword: '',
   });
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [villages, setVillages] = useState<RegistrationVillage[]>([]);
+  const [coverage, setCoverage] = useState<boolean>();
   const [coordinates, setCoordinates] = useState<[number, number]>();
   const [locating, setLocating] = useState(false);
   const [locationMessage, setLocationMessage] = useState('');
-  const [villagesLoading, setVillagesLoading] = useState(true);
-  useEffect(() => {
-    api.registrationVillages().then(({ items }) => setVillages(items))
-      .catch(error => setLocationMessage(error.message)).finally(() => setVillagesLoading(false));
-  }, []);
-
   const set = (k: string, v: string) => setForm(f => ({ ...f, [k]: v }));
 
   function detectLocation() {
     if (!navigator.geolocation) {
-      setLocationMessage('Location is unavailable. Select your village below.');
+      setLocationMessage('Location is unavailable in this browser.');
       return;
     }
     setLocating(true);
     setLocationMessage('');
     navigator.geolocation.getCurrentPosition(async ({ coords }) => {
       const detected: [number, number] = [coords.longitude, coords.latitude];
+      setCoordinates(detected);
       try {
-        const { village } = await api.detectVillage(detected);
-        setVillages(items => items.some(item => item._id === village._id) ? items : [...items, village]);
-        setCoordinates(detected);
-        setForm(f => ({ ...f, villageId: village._id, pinCode: village.pinCode || f.pinCode,
-          shopAddress: f.shopAddress || [village.name, village.district].filter(Boolean).join(', ') }));
-        setLocationMessage('Village detected. Confirm your PIN and add the street or landmark to the shop address.');
-      } catch (error) {
-        setLocationMessage(error instanceof Error ? error.message : 'Select your village manually.');
+        const { village, available } = await api.detectVillage(detected);
+        setForm(f => ({ ...f, villageName: f.villageName || village.name, district: f.district || village.district || '',
+          pinCode: f.pinCode || village.pinCode || '' }));
+        setLocationMessage(available ? 'There is an active store near this location. Confirm your village and address.'
+          : 'Delivery is currently unavailable near this location. You can still register your shop.');
+      } catch {
+        setLocationMessage('Shop location saved. Enter your village, district, and PIN code.');
       } finally { setLocating(false); }
-    }, () => { setLocating(false); setLocationMessage('Location could not be detected. Select your village below.'); }, { timeout: 12000 });
+    }, () => { setLocating(false); setLocationMessage('Location could not be detected. Allow location access and try again.'); }, { timeout: 12000 });
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (form.password !== form.confirmPassword) { showToast('Passwords must match.', 'error'); return; }
+    if (!coordinates) { showToast('Use your shop location before registering.', 'error'); return; }
     setBusy(true);
     try {
-      await api.register({
+      const result = await api.register({
         ownerName: form.ownerName,
         phone: form.phone,
         email: form.email,
         shopName: form.shopName,
         shopCategory: form.shopCategory,
         shopAddress: form.shopAddress,
-        villageId: form.villageId,
+        villageName: form.villageName,
+        district: form.district,
         pinCode: form.pinCode,
         coordinates,
         password: form.password,
       });
+      setCoverage(result.available);
       setSubmitted(true);
       showToast('Registration submitted for admin approval!', 'success');
     } catch (err: any) {
@@ -79,7 +76,7 @@ export default function RegisterPage({ onBack }: { onBack: () => void }) {
           <h2 className="page-title mb-4">Registration Pending Approval</h2>
           <p className="text-muted mb-6">
             Thank you, <strong>{form.ownerName}</strong>! Your shop <strong>{form.shopName}</strong> has been submitted.
-            Our admin team will review and approve your account shortly.
+            Delivery in this village is currently {coverage ? 'available' : 'unavailable'}. Your shop will appear after approval.
           </p>
           <button className="btn btn-primary w-full" style={{ justifyContent: 'center' }} onClick={onBack}>
             Back to Sign In
@@ -139,22 +136,19 @@ export default function RegisterPage({ onBack }: { onBack: () => void }) {
             {locationMessage && <p className="text-sm text-muted" role="status">{locationMessage}</p>}
           </div>
 
+          <label className="form-group">
+            <span className="form-label">Village Name *</span>
+            <input className="form-input" required maxLength={120} value={form.villageName} onChange={e => set('villageName', e.target.value)} />
+          </label>
           <div className="flex gap-3">
-            <div className="form-group flex-1">
-              <label className="form-label" htmlFor="register-village">Village Name *</label>
-              <select id="register-village" className="form-select" value={form.villageId} disabled={locating || villagesLoading} required onChange={e => {
-                const village = villages.find(item => item._id === e.target.value);
-                setCoordinates(undefined);
-                setForm(f => ({ ...f, villageId: e.target.value, pinCode: village?.pinCode || '' }));
-              }}>
-                <option value="">{villagesLoading ? 'Loading villages…' : villages.length ? 'Select a village' : 'No villages available'}</option>
-                {villages.map(village => <option key={village._id} value={village._id}>{village.name}{village.district && `, ${village.district}`}</option>)}
-              </select>
-            </div>
-            <div className="form-group" style={{ width: 120 }}>
-              <label className="form-label">PIN Code</label>
-              <input className="form-input" inputMode="numeric" pattern="[1-9][0-9]{5}" maxLength={6} value={form.pinCode} onChange={e => set('pinCode', e.target.value)} />
-            </div>
+            <label className="form-group flex-1">
+              <span className="form-label">District *</span>
+              <input className="form-input" required maxLength={120} value={form.district} onChange={e => set('district', e.target.value)} />
+            </label>
+            <label className="form-group" style={{ width: 120 }}>
+              <span className="form-label">PIN Code *</span>
+              <input className="form-input" required inputMode="numeric" pattern="[1-9][0-9]{5}" maxLength={6} value={form.pinCode} onChange={e => set('pinCode', e.target.value)} />
+            </label>
           </div>
 
           <div className="form-group">
@@ -162,7 +156,7 @@ export default function RegisterPage({ onBack }: { onBack: () => void }) {
             <input className="form-input" value={form.shopAddress} onChange={e => set('shopAddress', e.target.value)} required />
           </div>
 
-          <button className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 14px' }} disabled={busy || locating || !villages.length}>
+          <button className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 14px' }} disabled={busy || locating}>
             {busy ? 'Submitting...' : 'Register Shop'}
           </button>
         </form>

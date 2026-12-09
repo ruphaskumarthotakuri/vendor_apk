@@ -5,8 +5,8 @@ import { ApiError, canonicalRiderPhone, distanceMetres, MAX_RADIUS, riderPhoneAl
 import { config } from '../config.js';
 import { runInTransaction } from '../db.js';
 import { requireAuth, requireRole, validate } from '../lib/auth.js';
-import { dateRange, escapeSearch, indiaDateRange, objectId, orderFilters, pagination, pinCode, registration } from '../lib/vendorInput.js';
-import { registerVendor } from './vendor.js';
+import { dateRange, escapeSearch, indiaDateRange, objectId, orderFilters, pagination, registration } from '../lib/vendorInput.js';
+import { registerVendor, registrationVillageFilter } from './vendor.js';
 import { generateVendorSettlement } from '../services/vendorSettlement.js';
 import { overdueOrderFilter, orderAlerts, codReconciliation, previewProductImport } from '../services/adminOperations.js';
 import {
@@ -53,53 +53,13 @@ export function createAdminRouter({ getIo }) {
     res.json({ events, total });
   });
 
-  const coordsSchema = z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)]);
-
-  // Villages
-  const villageSchema = z.object({
-    name: z.string().min(1).max(120),
-    district: z.string().max(120).optional().default(''),
-    state: z.string().max(120).optional().default(''),
-    pinCode: pinCode.optional(),
-    coordinates: coordsSchema,
-    active: z.boolean().optional().default(true),
-  });
-
-  router.post('/villages', requireRole('admin'), validate(villageSchema), async (req, res, next) => {
-    try {
-      const village = await Village.create({
-        name: req.body.name,
-        district: req.body.district,
-        state: req.body.state,
-        pinCode: req.body.pinCode,
-        center: { type: 'Point', coordinates: req.body.coordinates },
-        active: req.body.active,
-      });
-      res.status(201).json({ village });
-    } catch (err) {
-      next(err);
-    }
-  });
-
   router.get('/villages', async (_req, res, next) => {
     try {
-      const villages = await Village.find().sort({ name: 1 }).lean();
-      res.json({ villages });
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  router.patch('/villages/:id', requireRole('admin'), validate(villageSchema.partial()), async (req, res, next) => {
-    try {
-      const update = { ...req.body };
-      if (update.coordinates) {
-        update.center = { type: 'Point', coordinates: update.coordinates };
-        delete update.coordinates;
-      }
-      const village = await Village.findByIdAndUpdate(req.params.id, update, { new: true });
-      if (!village) throw new ApiError(404, 'VILLAGE_NOT_FOUND', 'Village not found.');
-      res.json({ village });
+      const [villages, coveredVillages] = await Promise.all([
+        Village.find().sort({ name: 1 }).lean(), Store.distinct('village', { active: true }),
+      ]);
+      const covered = new Set(coveredVillages.map(String));
+      res.json({ villages: villages.map(village => ({ ...village, available: village.active && covered.has(String(village._id)) })) });
     } catch (err) {
       next(err);
     }
@@ -144,51 +104,6 @@ export function createAdminRouter({ getIo }) {
   });
 
   // Stores
-  const storeSchema = z.object({
-    villageId: z.string().min(1),
-    vendorId: z.string().min(1),
-    name: z.string().min(1).max(120),
-    coordinates: coordsSchema,
-    radiusMetres: z.number().int().min(100).max(MAX_RADIUS).default(3000),
-    hours: z.array(z.object({
-      weekday: z.number().int().min(0).max(6),
-      start: z.number().int().min(0).max(1440),
-      end: z.number().int().min(0).max(1440),
-    })).optional(),
-    deliveryPolicy: z.object({
-      minimumPaise: z.number().int().min(0).default(0),
-      deliveryPaise: z.number().int().min(0).default(2000),
-      freeAbovePaise: z.number().int().min(0).nullable().default(null),
-    }).optional(),
-    maxActiveOrders: z.number().int().min(1).default(50),
-    active: z.boolean().optional().default(true),
-  });
-
-  router.post('/stores', requireRole('admin'), validate(storeSchema), async (req, res, next) => {
-    try {
-      const [village, vendor] = await Promise.all([
-        Village.findById(req.body.villageId),
-        Vendor.findById(req.body.vendorId),
-      ]);
-      if (!village) throw new ApiError(404, 'VILLAGE_NOT_FOUND', 'Village not found.');
-      if (!vendor) throw new ApiError(404, 'VENDOR_NOT_FOUND', 'Vendor not found.');
-      const store = await Store.create({
-        village: village._id,
-        vendor: vendor._id,
-        name: req.body.name,
-        location: { type: 'Point', coordinates: req.body.coordinates },
-        radiusMetres: req.body.radiusMetres,
-        ...(req.body.hours ? { hours: req.body.hours } : {}),
-        ...(req.body.deliveryPolicy ? { deliveryPolicy: req.body.deliveryPolicy } : {}),
-        maxActiveOrders: req.body.maxActiveOrders,
-        active: req.body.active,
-      });
-      res.status(201).json({ store });
-    } catch (err) {
-      next(err);
-    }
-  });
-
   router.get('/stores', async (req, res, next) => {
     try {
       const stores = await Store.find().sort({ name: 1 }).lean();
@@ -198,28 +113,6 @@ export function createAdminRouter({ getIo }) {
     }
   });
 
-  router.patch('/stores/:id', validate(storeSchema.partial()), async (req, res, next) => {
-    try {
-      const update = { ...req.body };
-      if (update.coordinates) {
-        update.location = { type: 'Point', coordinates: update.coordinates };
-        delete update.coordinates;
-      }
-      if (update.villageId) {
-        update.village = update.villageId;
-        delete update.villageId;
-      }
-      if (update.vendorId) {
-        update.vendor = update.vendorId;
-        delete update.vendorId;
-      }
-      const store = await Store.findByIdAndUpdate(req.params.id, update, { new: true });
-      if (!store) throw new ApiError(404, 'STORE_NOT_FOUND', 'Store not found.');
-      res.json({ store });
-    } catch (err) {
-      next(err);
-    }
-  });
 
   // Products
   const productSchema = z.object({
@@ -850,8 +743,18 @@ export function createAdminRouter({ getIo }) {
 
       const email = z.string().email().safeParse(reg.email).success ? reg.email : req.body.email;
       if (!z.string().email().safeParse(email).success) throw new ApiError(400, 'EMAIL_REQUIRED', 'A valid vendor email is required.');
-      const village = await Village.findOne({ _id: req.body.villageId || reg.village, active: true }).session(session);
-      if (!village) throw new ApiError(400, 'VILLAGE_REQUIRED', 'Choose the correct active village.');
+      const villageId = req.body.villageId || reg.village;
+      let village = villageId
+        ? await Village.findById(villageId).session(session)
+        : await Village.findOne(registrationVillageFilter(reg)).session(session);
+      if (!village && !villageId && reg.villageName && reg.district && reg.pinCode && reg.coordinates?.length === 2) {
+        const registrationKey = JSON.stringify([reg.villageName.toLowerCase(), reg.district.toLowerCase(), reg.pinCode]);
+        village = await Village.findOneAndUpdate({ registrationKey }, { $setOnInsert: {
+          name: reg.villageName, district: reg.district, pinCode: reg.pinCode,
+          center: { type: 'Point', coordinates: reg.coordinates },
+        } }, { upsert: true, returnDocument: 'after', session });
+      }
+      if (!village?.active) throw new ApiError(400, 'VILLAGE_REQUIRED', 'Choose the correct active village.');
       const shopCoords = reg.coordinates?.length === 2 ? reg.coordinates : village.center.coordinates;
       if (distanceMetres(shopCoords, village.center.coordinates) > MAX_RADIUS) {
         throw new ApiError(400, 'VILLAGE_MISMATCH', 'The shop coordinates are outside the selected village.');

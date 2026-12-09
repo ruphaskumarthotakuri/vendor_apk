@@ -50,9 +50,8 @@ export const api = {
   resetPassword: (token: string, password: string) => req('POST', '/auth/vendor/reset-password', { token, password }),
 
   // Registration
-  register: (data: Record<string, unknown>) => req('POST', '/vendor/register', data),
-  registrationVillages: () => req<{ items: RegistrationVillage[] }>('GET', '/vendor/registration-villages'),
-  detectVillage: (coordinates: [number, number]) => req<{ village: RegistrationVillage }>('POST', '/vendor/registration-location', { coordinates }),
+  register: (data: Record<string, unknown>) => req<{ available: boolean }>('POST', '/vendor/register', data),
+  detectVillage: (coordinates: [number, number]) => req<{ village: RegistrationVillage; available: boolean }>('POST', '/vendor/registration-location', { coordinates }),
   registrationStatus: (phone: string) => req<{ status: string; shopName: string }>('GET', `/vendor/registration-status/${phone}`),
 
   // Dashboard

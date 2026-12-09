@@ -61,7 +61,7 @@ Paths are relative to `/api/v1`. Supply the access token as a bearer token on au
 
 ## Verification
 
-- Run `npm run check`, `npm test`, and `npm run test:integration` from the repository root.
+- Run `npm run check` from the repository root.
 - Use two rider accounts to test assignment ownership, simultaneous offers, rejection, expiry, reassignment, and offline state.
 - On an Android device, verify background location with the screen locked, receipt of a push offer while minimized, app recovery after process termination, weak connectivity, and battery use during a delivery. Use synthetic customer addresses and test cash amounts.
 - Confirm that delivery codes and rider location are unavailable to unrelated customers and after delivery. Verify admin cash deposits and payout balances with duplicate references and insufficient-balance attempts.

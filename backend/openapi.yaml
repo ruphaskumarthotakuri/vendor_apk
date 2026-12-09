@@ -77,12 +77,8 @@ paths:
   /admin/villages:
     get:
       security: [{ bearerAuth: [] }]
-      summary: List villages
+      summary: List villages and their delivery availability
       responses: { '200': { description: Village list } }
-    post:
-      security: [{ bearerAuth: [] }]
-      summary: Create village (admin only)
-      responses: { '201': { description: Created } }
   /admin/vendors:
     get:
       security: [{ bearerAuth: [] }]
@@ -97,10 +93,6 @@ paths:
       security: [{ bearerAuth: [] }]
       summary: List stores
       responses: { '200': { description: Store list } }
-    post:
-      security: [{ bearerAuth: [] }]
-      summary: Create store (radius capped at 3000m)
-      responses: { '201': { description: Created } }
   /admin/products:
     get:
       security: [{ bearerAuth: [] }]
