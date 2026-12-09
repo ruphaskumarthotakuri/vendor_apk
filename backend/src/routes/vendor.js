@@ -161,12 +161,12 @@ export function createVendorRouter({ getIo = () => null } = {}) {
   /* ─────────── New product requests ─────────── */
   router.post('/products/request', validate(productRequest), async (req, res, next) => {
     try {
-      const { storeId, product } = req.body;
+      const { storeId, product, availableQty } = req.body;
       assertVendorScope(req.user, storeId);
       // Find vendor id from storeId
       const store = await Store.findById(storeId).lean();
       if (!store) throw new ApiError(404, 'NOT_FOUND', 'Store not found.');
-      const request = await ProductApprovalRequest.create({ vendorId: store.vendor, storeId, submittedBy: req.user.id, product });
+      const request = await ProductApprovalRequest.create({ vendorId: store.vendor, storeId, submittedBy: req.user.id, product, availableQty });
       res.status(201).json({ ok: true, requestId: request._id, status: request.status });
     } catch (err) { next(err); }
   });

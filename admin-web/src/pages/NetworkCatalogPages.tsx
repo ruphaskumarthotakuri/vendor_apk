@@ -249,13 +249,14 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
   const [catTe, setCatTe] = useState('');
   const [catSlug, setCatSlug] = useState('');
 
+  const [pName, setPName] = useState('');
   const [pPrice, setPPrice] = useState('');
   const [pQty, setPQty] = useState('');
   const [pImage, setPImage] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
   const [uploadingEditImage, setUploadingEditImage] = useState(false);
   const [productSaving, setProductSaving] = useState(false);
-  const [priceEdit, setPriceEdit] = useState<{ id: string; price: string; quantity: string; expectedQty: number; imageUrl: string } | null>(null);
+  const [priceEdit, setPriceEdit] = useState<{ id: string; name: string; price: string; quantity: string; expectedQty: number; imageUrl: string } | null>(null);
 
   const [csvText, setCsvText] = useState('');
   const [csvPreview, setCsvPreview] = useState<{ hash: string; rows: { line: number; sku: string; name: string; action: string; errors: string[] }[] } | null>(null);
@@ -310,10 +311,10 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
       await api('/admin/products/store-listing', {
         method: 'POST',
         body: JSON.stringify({
-          storeId: stockStore, pricePaise: Math.round(Number(pPrice) * 100), availableQty: Number(pQty), imageUrl: pImage.trim(),
+          storeId: stockStore, name: pName.trim(), pricePaise: Math.round(Number(pPrice) * 100), availableQty: Number(pQty), imageUrl: pImage.trim(),
         }),
       });
-      setPPrice(''); setPQty(''); setPImage('');
+      setPName(''); setPPrice(''); setPQty(''); setPImage('');
       setNotice('Product created.');
       await load();
     } catch (err: any) { setError(err.message); }
@@ -344,7 +345,7 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
     setError(''); setNotice('');
     try {
       await api(`/admin/products/${priceEdit.id}/store-listing`, { method: 'PATCH', body: JSON.stringify({
-        storeId: stockStore, pricePaise: Math.round(Number(priceEdit.price) * 100), availableQty: Number(priceEdit.quantity),
+        storeId: stockStore, name: priceEdit.name.trim(), pricePaise: Math.round(Number(priceEdit.price) * 100), availableQty: Number(priceEdit.quantity),
         expectedQty: priceEdit.expectedQty, imageUrl: priceEdit.imageUrl.trim(),
       }) });
       setPriceEdit(null); setNotice('Product updated.'); await load();
@@ -396,6 +397,7 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
               onChange={event => { setStockStore(event.target.value); setPriceEdit(null); }}>
               <option value="">Select a store</option>{stores.map(store => <option key={store._id} value={store._id}>{store.name}</option>)}
             </select></label>
+            <label className="field">Product Name<input className="input" maxLength={120} pattern=".*\S.*" required value={pName} onChange={e => setPName(e.target.value)} /></label>
             <label className="field">Price (₹)<input className="input" type="number" min="0.01" max="1000000" step="0.01" required value={pPrice} onChange={e => setPPrice(e.target.value)} /></label>
             <label className="field">Quantity<input className="input" type="number" min={0} max={1000000} step={1} required value={pQty} onChange={e => setPQty(e.target.value)} /></label>
             <div className="field"><ProductImageField value={pImage} onChange={setPImage} upload={uploadProductImage} uploading={uploadingImage}
@@ -405,7 +407,7 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
           </form>
           <div className="card table-wrap">
             <table>
-              <thead><tr><th>Image</th><th>Price</th><th>Quantity</th><th>Action</th></tr></thead>
+              <thead><tr><th>Image</th><th>Product Name</th><th>Price</th><th>Quantity</th><th>Action</th></tr></thead>
               <tbody>
                 {products.map(p => {
                   const listing = inventoryByProduct.get(p._id);
@@ -414,19 +416,21 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
                   return (
                   <tr key={p._id}>
                     <td>{p.imageUrl ? <img src={productImageUrl(p.imageUrl)} alt="Product" width={64} height={64} style={{ borderRadius: 8, objectFit: 'cover' }} /> : '—'}</td>
+                    <td>{p.name}</td>
                     <td><strong>{formatPaise(price)}</strong></td>
                     <td>{quantity}</td>
                     <td><button className="btn btn-secondary btn-sm" disabled={!stockStore || uploadingEditImage || productSaving} onClick={() => setPriceEdit({
-                      id: p._id, price: (price / 100).toFixed(2), quantity: String(quantity), expectedQty: quantity, imageUrl: p.imageUrl || '',
+                      id: p._id, name: p.name, price: (price / 100).toFixed(2), quantity: String(quantity), expectedQty: quantity, imageUrl: p.imageUrl || '',
                     })}>Edit</button></td>
                   </tr>
                   );
                 })}
-                {!products.length && <tr><td colSpan={4} className="muted">No products yet.</td></tr>}
+                {!products.length && <tr><td colSpan={5} className="muted">No products yet.</td></tr>}
               </tbody>
             </table>
           </div>
           {priceEdit && <form className="card form-grid" onSubmit={savePrice}>
+            <label className="field">Product Name<input className="input" maxLength={120} pattern=".*\S.*" required value={priceEdit.name} onChange={e => setPriceEdit({ ...priceEdit, name: e.target.value })} /></label>
             <label className="field">Price (₹)<input className="input" type="number" min="0.01" max="1000000" step="0.01" required value={priceEdit.price} onChange={event => setPriceEdit({ ...priceEdit, price: event.target.value })} /></label>
             <label className="field">Quantity<input className="input" type="number" min={0} max={1000000} step={1} required value={priceEdit.quantity} onChange={event => setPriceEdit({ ...priceEdit, quantity: event.target.value })} /></label>
             <div className="field"><ProductImageField key={priceEdit.id} value={priceEdit.imageUrl} onChange={imageUrl => setPriceEdit(current => current && { ...current, imageUrl })}

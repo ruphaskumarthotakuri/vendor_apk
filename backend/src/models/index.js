@@ -400,6 +400,7 @@ const productApprovalRequestSchema = new Schema({
   vendorId: { type: Schema.Types.ObjectId, ref: 'Vendor', required: true, index: true },
   storeId: { type: Schema.Types.ObjectId, ref: 'Store', required: true },
   submittedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+  availableQty: { type: Number, default: 0, min: 0, max: 1_000_000 },
   product: {
     sku: String,
     name: { type: String, required: true },

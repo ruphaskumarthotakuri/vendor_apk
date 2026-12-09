@@ -140,16 +140,16 @@ export function VendorManagementPage({ section }: { section: 'vendor-approvals' 
         <div className="table-wrap">
           <table>
             <thead>
-              <tr><th>Product</th><th>Store</th><th>Unit</th><th>MRP / Price</th><th>Status</th><th>Actions</th></tr>
+              <tr><th>Product</th><th>Store</th><th>Price</th><th>Quantity</th><th>Status</th><th>Actions</th></tr>
             </thead>
             <tbody>
               {productReqs.map(req => (
                 <tr key={req._id}>
                   <td>{req.product?.imageUrl && <img src={productImageUrl(req.product.imageUrl)} alt="Submitted product" width={48} height={48} style={{ objectFit: 'cover', borderRadius: 6 }} />}
-                    <strong>{req.product?.name}</strong><div className="muted">{req.product?.nameTe || req.product?.sku}</div></td>
+                    <strong>{req.product?.name}</strong></td>
                   <td>{req.storeId?.name || '—'}</td>
-                  <td>{req.product?.unit}</td>
-                  <td>{formatPaise(req.product?.mrpPaise)} / {formatPaise(req.product?.pricePaise)}</td>
+                  <td>{formatPaise(req.product?.pricePaise)}</td>
+                  <td>{req.availableQty ?? 0}</td>
                   <td><span className={statusBadgeClass(req.status === 'approved' ? 'paid' : req.status === 'rejected' ? 'failed' : 'pending')}>{req.status}</span></td>
                   <td>
                     {req.status === 'pending' && (

@@ -15,6 +15,10 @@ export function uploadProductImage(file: File): Promise<string> {
   return sendProductImage(BASE, getToken(), file);
 }
 
+export function productImageUrl(url: string): string {
+  return url.startsWith('/assets/') ? new URL(url, new URL(BASE, window.location.origin)).href : url;
+}
+
 export function setToken(t: string) { localStorage.setItem('vendor_token', t); }
 export function clearToken() { localStorage.removeItem('vendor_token'); }
 export function connectVendorSocket() { return io(SOCKET_ORIGIN, { auth: { token: getToken() } }); }
@@ -95,7 +99,7 @@ export interface RegistrationVillage { _id: string; name: string; district?: str
 export interface DashboardData { todayOrders: number; pending: number; preparing: number; completed: number; cancelled: number; todaySalesPaise: number; activeProducts: number; outOfStock: number; lowStock: number; pendingSettlements: number; pendingSettlementPaise: number; }
 export interface Product { _id: string; name: string; nameTe: string; sku: string; imageUrl: string; unit: string; category: string; mrpPaise: number; pricePaise: number; }
 export interface InventoryRow { _id: string; product: Product; availableQty: number; reservedQty: number; pricePaise: number; mrpPaise: number; active: boolean; updatedAt: string; }
-export interface ProductRequest { _id: string; product: { name: string; mrpPaise: number; pricePaise: number }; status: string; createdAt: string; adminNote: string; }
+export interface ProductRequest { _id: string; product: { name: string; imageUrl: string; pricePaise: number }; availableQty?: number; status: string; createdAt: string; adminNote: string; }
 export interface Order {
   _id: string;
   orderNumber: string;

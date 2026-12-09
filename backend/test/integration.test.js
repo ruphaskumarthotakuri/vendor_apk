@@ -740,6 +740,24 @@ test('Vendor onboarding, stock validation, dated orders, and COD statements', as
   assert.equal((await shop(stock + '?q=VENDOR-TEST')).data.total, 1);
   assert.equal((await shop(`/store/${storeId}`, 'PATCH', { hours: [{ weekday: 9, start: -10, end: 1500 }] })).status, 400);
   assert.equal((await shop('/products/request', 'POST', { storeId, product: { name: 'Test', category: 'staples', unit: '1 kg', pricePaise: 200, mrpPaise: 100 } })).status, 400);
+  const draft = { storeId, availableQty: 13, product: {
+    name: '  Vendor request flour  ', pricePaise: 1725, imageUrl: 'https://example.test/flour.png',
+  } };
+  assert.equal((await shop('/products/request', 'POST', { ...draft, availableQty: 1.5 })).status, 400);
+  const requested = await shop('/products/request', 'POST', draft);
+  assert.equal(requested.status, 201, JSON.stringify(requested.data));
+  const approveProduct = `/admin/product-approval-requests/${requested.data.requestId}/approve`;
+  const productApproval = await operate(approveProduct, {});
+  assert.equal(productApproval.status, 200, JSON.stringify(productApproval.data));
+  const approvedProduct = productApproval.data.product;
+  assert.equal(approvedProduct.name, 'Vendor request flour');
+  assert.equal(approvedProduct.mrpPaise, 1725);
+  const approvedStock = await Inventory.findOne({ store: storeId, product: approvedProduct._id });
+  assert.equal(approvedStock.availableQty, 13);
+  assert.equal(approvedStock.pricePaise, 1725);
+  assert.equal((await operate(approveProduct, {})).status, 200);
+  assert.equal((await operate(approveProduct.replace('/approve', '/reject'), {})).status, 409);
+  assert.equal(await Product.countDocuments({ name: approvedProduct.name }), 1);
 
   await operate(`/admin/vendors/${vendorId}`, { commissionPercent: 20 }, 'PATCH');
   const deliveredAt = new Date('2026-01-05T08:00:00Z');
@@ -787,19 +805,21 @@ test('Admin maps registration data, previews imports and tracks support and COD 
   const imageOnly = { storeId: store, imageUrl: 'https://res.cloudinary.com/test-cloud/image/upload/product.png', pricePaise: 1750, availableQty: 4 };
   assert.equal((await operations('/products/store-listing', 'POST', { ...imageOnly, availableQty: -1 })).status, 400);
   assert.equal((await operations('/products/store-listing', 'POST', { ...imageOnly, imageUrl: '' })).status, 400);
-  const quickAdd = await operations('/products/store-listing', 'POST', imageOnly);
+  const quickAdd = await operations('/products/store-listing', 'POST', { ...imageOnly, name: ' Rice flour ' });
   assert.equal(quickAdd.status, 201, JSON.stringify(quickAdd.data));
   assert.equal(quickAdd.data.product.imageUrl, imageOnly.imageUrl);
   assert.equal(quickAdd.data.product.mrpPaise, imageOnly.pricePaise);
-  assert.ok(quickAdd.data.product.sku && quickAdd.data.product.name);
+  assert.ok(quickAdd.data.product.sku);
+  assert.equal(quickAdd.data.product.name, 'Rice flour');
   const quickEdit = `/products/${quickAdd.data.product._id}/store-listing`;
-  const change = { ...imageOnly, pricePaise: 1900, availableQty: 7, expectedQty: 4 };
+  const change = { ...imageOnly, name: 'Fine rice flour', pricePaise: 1900, availableQty: 7, expectedQty: 4 };
   assert.equal((await operations(quickEdit, 'PATCH', change)).status, 200);
   assert.equal((await operations(quickEdit, 'PATCH', change)).status, 409);
   const listing = await Inventory.findOne({ store, product: quickAdd.data.product._id });
   assert.equal(listing.availableQty, 7);
   assert.equal(listing.pricePaise, 1900);
   assert.equal(listing.mrpPaise, 1900);
+  assert.equal((await Product.findById(quickAdd.data.product._id)).name, 'Fine rice flour');
 
   const header = 'sku,name,mrpPaise,pricePaise';
   const invalidCsv = `${header}\nADMIN-INVALID,Invalid,100,200`;

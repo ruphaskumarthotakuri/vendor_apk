@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { api, Product, Store, uploadProductImage } from '../api';
+import { api, Product, productImageUrl, Store, uploadProductImage } from '../api';
 import { ProductImageField } from '../../../ui/ProductImageField';
 import { useToast } from '../App';
 
-const rs = (p: number) => `₹${(p / 100).toFixed(0)}`;
+import { ProductThumbnail, formatPrice } from '../ProductThumbnail';
+
+const emptyRequest = { name: '', price: '', quantity: '', imageUrl: '' };
 
 export default function AddProductPage() {
   const { showToast } = useToast();
@@ -14,13 +16,11 @@ export default function AddProductPage() {
   const [catalogue, setCatalogue] = useState<Product[]>([]);
   const [selected, setSelected] = useState<Product | null>(null);
   const [price, setPrice] = useState('');
-  const [qty, setQty] = useState('20');
+  const [qty, setQty] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
 
-  const [reqForm, setReqForm] = useState({
-    name: '', nameTe: '', sku: '', category: 'groceries', unit: '500 g',
-    mrp: '', price: '', description: '', imageUrl: '',
-  });
+  const [savingRequest, setSavingRequest] = useState(false);
+  const [reqForm, setReqForm] = useState(emptyRequest);
 
   useEffect(() => {
     api.stores().then(res => {
@@ -55,27 +55,26 @@ export default function AddProductPage() {
 
   async function handleSubmitNewRequest(e: React.FormEvent) {
     e.preventDefault();
-    if (uploadingImage) return;
+    if (uploadingImage || savingRequest) return;
     if (!storeId) return showToast('No store found', 'error');
+    if (!reqForm.imageUrl.trim()) return showToast('Upload a product image or enter its URL.', 'error');
+    setSavingRequest(true);
     try {
       await api.submitProductRequest({
         storeId,
+        availableQty: Number(reqForm.quantity),
         product: {
-          name: reqForm.name,
-          nameTe: reqForm.nameTe,
-          sku: reqForm.sku || `VND-${Date.now().toString().slice(-6)}`,
-          category: reqForm.category,
-          unit: reqForm.unit,
-          mrpPaise: Math.round(Number(reqForm.mrp) * 100),
+          name: reqForm.name.trim(),
           pricePaise: Math.round(Number(reqForm.price) * 100),
-          description: reqForm.description,
-          imageUrl: reqForm.imageUrl,
+          imageUrl: reqForm.imageUrl.trim(),
         },
       });
       showToast('New product submitted for admin approval!', 'success');
-      setReqForm({ name: '', nameTe: '', sku: '', category: 'groceries', unit: '500 g', mrp: '', price: '', description: '', imageUrl: '' });
+      setReqForm(emptyRequest);
     } catch (err: any) {
       showToast(err.message, 'error');
+    } finally {
+      setSavingRequest(false);
     }
   }
 
@@ -87,7 +86,7 @@ export default function AddProductPage() {
           <p className="page-subtitle">Pick from the central catalogue or request a new product</p>
         </div>
         {stores.length > 1 && (
-          <select className="form-select" style={{ width: 220 }} value={storeId} onChange={e => setStoreId(e.target.value)}>
+          <select className="form-select" aria-label="Store" style={{ width: 220 }} value={storeId} disabled={savingRequest || uploadingImage} onChange={e => setStoreId(e.target.value)}>
             {stores.map(s => <option key={s._id} value={s._id}>{s.name}</option>)}
           </select>
         )}
@@ -101,25 +100,22 @@ export default function AddProductPage() {
       {tab === 'catalogue' ? (
         <div className="card">
           <div className="form-group">
-            <input className="form-input" placeholder="Search by product name, Telugu name, or SKU..." value={q} onChange={e => setQ(e.target.value)} />
+            <input className="form-input" aria-label="Search by product name" placeholder="Search by product name" value={q} onChange={e => setQ(e.target.value)} />
           </div>
           <div className="table-wrap">
             <table>
               <thead>
-                <tr><th>Product</th><th>Unit</th><th>MRP</th><th>Suggested</th><th>Action</th></tr>
+                <tr><th>Image</th><th>Product Name</th><th>Price</th><th>Action</th></tr>
               </thead>
               <tbody>
+                {!catalogue.length && <tr><td colSpan={4} className="text-muted">No products found.</td></tr>}
                 {catalogue.map(p => (
                   <tr key={p._id}>
+                    <td><ProductThumbnail url={p.imageUrl} /></td>
+                    <td className="font-semibold">{p.name}</td>
+                    <td>{formatPrice(p.pricePaise)}</td>
                     <td>
-                      <div className="font-semibold">{p.name}</div>
-                      <div className="text-sm text-muted">{p.nameTe || p.sku}</div>
-                    </td>
-                    <td>{p.unit}</td>
-                    <td>{rs(p.mrpPaise)}</td>
-                    <td>{rs(p.pricePaise)}</td>
-                    <td>
-                      <button className="btn btn-primary btn-sm" onClick={() => { setSelected(p); setPrice(String(Math.round(p.pricePaise / 100))); setQty('20'); }}>
+                      <button className="btn btn-primary btn-sm" disabled={!storeId} onClick={() => { setSelected(p); setPrice((p.pricePaise / 100).toFixed(2)); setQty(''); }}>
                         Add to Store
                       </button>
                     </td>
@@ -132,49 +128,26 @@ export default function AddProductPage() {
       ) : (
         <div className="card" style={{ maxWidth: 620 }}>
           <form onSubmit={handleSubmitNewRequest}>
-            <div className="flex gap-3">
-              <div className="form-group flex-1">
-                <label className="form-label">Product Name (English) *</label>
-                <input className="form-input" value={reqForm.name} onChange={e => setReqForm(f => ({ ...f, name: e.target.value }))} required />
-              </div>
-              <div className="form-group flex-1">
-                <label className="form-label">Product Name (Telugu)</label>
-                <input className="form-input" value={reqForm.nameTe} onChange={e => setReqForm(f => ({ ...f, nameTe: e.target.value }))} />
-              </div>
-            </div>
-            <div className="flex gap-3">
-              <div className="form-group flex-1">
-                <label className="form-label">Category</label>
-                <select className="form-select" value={reqForm.category} onChange={e => setReqForm(f => ({ ...f, category: e.target.value }))}>
-                  <option value="groceries">Groceries &amp; Staples</option>
-                  <option value="vegetables">Vegetables &amp; Fruits</option>
-                  <option value="dairy">Dairy &amp; Eggs</option>
-                  <option value="snacks">Snacks &amp; Beverages</option>
-                  <option value="household">Household</option>
-                </select>
-              </div>
-              <div className="form-group flex-1">
-                <label className="form-label">Pack Size / Unit *</label>
-                <input className="form-input" placeholder="e.g. 1 kg, 500 ml" value={reqForm.unit} onChange={e => setReqForm(f => ({ ...f, unit: e.target.value }))} required />
-              </div>
-            </div>
-            <div className="flex gap-3">
-              <div className="form-group flex-1">
-                <label className="form-label">MRP (₹) *</label>
-                <input className="form-input" type="number" min={0.01} step={0.01} value={reqForm.mrp} onChange={e => setReqForm(f => ({ ...f, mrp: e.target.value }))} required />
-              </div>
-              <div className="form-group flex-1">
-                <label className="form-label">Selling Price (₹) *</label>
-                <input className="form-input" type="number" min={0.01} step={0.01} max={reqForm.mrp || undefined} value={reqForm.price} onChange={e => setReqForm(f => ({ ...f, price: e.target.value }))} required />
-              </div>
+            <label className="form-group">
+              <span className="form-label">Product Name *</span>
+              <input className="form-input" value={reqForm.name} maxLength={120} pattern=".*\S.*"
+                onChange={e => setReqForm(form => ({ ...form, name: e.target.value }))} required />
+            </label>
+            <div className="product-request-fields">
+              <label className="form-group">
+                <span className="form-label">Price (₹) *</span>
+                <input className="form-input" type="number" min={0.01} max={1000000} step={0.01} value={reqForm.price}
+                  onChange={e => setReqForm(form => ({ ...form, price: e.target.value }))} required />
+              </label>
+              <label className="form-group">
+                <span className="form-label">Quantity *</span>
+                <input className="form-input" type="number" min={0} max={1000000} step={1} value={reqForm.quantity}
+                  onChange={e => setReqForm(form => ({ ...form, quantity: e.target.value }))} required />
+              </label>
             </div>
             <div className="form-group"><ProductImageField value={reqForm.imageUrl} onChange={imageUrl => setReqForm(form => ({ ...form, imageUrl }))}
-              upload={uploadProductImage} uploading={uploadingImage} onUploading={setUploadingImage} inputClass="form-input" /></div>
-            <div className="form-group">
-              <label className="form-label">Description</label>
-              <textarea className="form-textarea" value={reqForm.description} onChange={e => setReqForm(f => ({ ...f, description: e.target.value }))} />
-            </div>
-            <button className="btn btn-primary" disabled={uploadingImage}>Submit for Admin Approval</button>
+              upload={uploadProductImage} uploading={uploadingImage} onUploading={setUploadingImage} inputClass="form-input" resolveImage={productImageUrl} /></div>
+            <button className="btn btn-primary" disabled={!storeId || uploadingImage || savingRequest}>Submit for Admin Approval</button>
           </form>
         </div>
       )}
@@ -185,12 +158,12 @@ export default function AddProductPage() {
             <div className="modal-title">Add {selected.name} ({selected.unit})</div>
             <form onSubmit={handleAddFromCatalogue}>
               <div className="form-group">
-                <label className="form-label">Your Selling Price (₹) — MRP {rs(selected.mrpPaise)}</label>
+                <label className="form-label">Your Price (₹)</label>
                 <input className="form-input" type="number" min={0.01} step={0.01} max={selected.mrpPaise / 100} value={price} onChange={e => setPrice(e.target.value)} required />
               </div>
               <div className="form-group">
                 <label className="form-label">Initial Stock Quantity</label>
-                <input className="form-input" type="number" min={0} step={1} value={qty} onChange={e => setQty(e.target.value)} required />
+                <input className="form-input" type="number" min={0} max={1000000} step={1} value={qty} onChange={e => setQty(e.target.value)} required />
               </div>
               <div className="flex gap-2 justify-between">
                 <button type="button" className="btn btn-secondary" onClick={() => setSelected(null)}>Cancel</button>
