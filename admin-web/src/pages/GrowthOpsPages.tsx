@@ -1,7 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { api, formatDateTime, formatPaise, statusBadgeClass } from '../api';
 import { SupportWorkspace } from './SupportWorkspace';
-import { CodReport } from './AdminReports';
 
 export function GrowthOpsPages({
   section,
@@ -171,7 +170,6 @@ export function GrowthOpsPages({
 
       {section === 'support' && <SupportWorkspace />}
 
-      {section === 'reports' && <CodReport />}
       {section === 'reports' && (
         <div className="split-layout">
           <div className="card table-wrap">

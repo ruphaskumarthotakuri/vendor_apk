@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { LocateFixed } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { LocationPicker, type Coordinates } from './LocationPicker';
 import { api } from '../api';
 import { useToast } from '../App';
 
@@ -12,37 +12,36 @@ export default function RegisterPage({ onBack }: { onBack: () => void }) {
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [coverage, setCoverage] = useState<boolean>();
-  const [coordinates, setCoordinates] = useState<[number, number]>();
+  const [coordinates, setCoordinates] = useState<Coordinates | null>(null);
+  const locationLookup = useRef(0);
   const [locating, setLocating] = useState(false);
   const [locationMessage, setLocationMessage] = useState('');
   const set = (k: string, v: string) => setForm(f => ({ ...f, [k]: v }));
 
-  function detectLocation() {
-    if (!navigator.geolocation) {
-      setLocationMessage('Location is unavailable in this browser.');
-      return;
-    }
+  async function useShopLocation(point: Coordinates) {
+    const revision = ++locationLookup.current;
+    setCoordinates(point);
     setLocating(true);
     setLocationMessage('');
-    navigator.geolocation.getCurrentPosition(async ({ coords }) => {
-      const detected: [number, number] = [coords.longitude, coords.latitude];
-      setCoordinates(detected);
-      try {
-        const { village, available } = await api.detectVillage(detected);
-        setForm(f => ({ ...f, villageName: f.villageName || village.name, district: f.district || village.district || '',
-          pinCode: f.pinCode || village.pinCode || '' }));
-        setLocationMessage(available ? 'There is an active store near this location. Confirm your village and address.'
-          : 'Delivery is currently unavailable near this location. You can still register your shop.');
-      } catch {
-        setLocationMessage('Shop location saved. Enter your village, district, and PIN code.');
-      } finally { setLocating(false); }
-    }, () => { setLocating(false); setLocationMessage('Location could not be detected. Allow location access and try again.'); }, { timeout: 12000 });
+    try {
+      const { village, available } = await api.detectVillage(point);
+      if (revision !== locationLookup.current) return;
+      setForm(current => ({ ...current, villageName: current.villageName || village.name,
+        district: current.district || village.district || '', pinCode: current.pinCode || village.pinCode || '' }));
+      setLocationMessage(available ? 'There is an active store nearby. Confirm your village and address.'
+        : 'Delivery is currently unavailable near this location. You can still register your shop.');
+    } catch {
+      if (revision === locationLookup.current) setLocationMessage('Shop location saved. Enter your village, district, and PIN code.');
+    } finally {
+      if (revision === locationLookup.current) setLocating(false);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (form.password !== form.confirmPassword) { showToast('Passwords must match.', 'error'); return; }
-    if (!coordinates) { showToast('Use your shop location before registering.', 'error'); return; }
+    if (busy || locating) return;
+    if (!coordinates) { showToast('Choose your shop location before registering.', 'error'); return; }
     setBusy(true);
     try {
       const result = await api.register({
@@ -132,7 +131,7 @@ export default function RegisterPage({ onBack }: { onBack: () => void }) {
             <label>Confirm password<input className="form-input" type="password" autoComplete="new-password" minLength={10} maxLength={128} value={form.confirmPassword} onChange={e => set('confirmPassword', e.target.value)} required /></label>
           </div>
           <div className="form-group">
-            <button type="button" className="btn btn-secondary" disabled={locating} onClick={detectLocation}><LocateFixed size={16} /> {locating ? 'Finding your village…' : 'Use my location'}</button>
+            <LocationPicker value={coordinates} onChange={useShopLocation} />
             {locationMessage && <p className="text-sm text-muted" role="status">{locationMessage}</p>}
           </div>
 

@@ -1,9 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   BarChart3,
-  Boxes,
   ClipboardList,
-  FileSpreadsheet,
   FolderTree,
   Headphones,
   LayoutDashboard,
@@ -38,8 +36,6 @@ type NavKey =
   | 'settlements'
   | 'categories'
   | 'products'
-  | 'csv-import'
-  | 'stock'
   | 'riders'
   | 'coupons'
   | 'promotions'
@@ -65,7 +61,7 @@ const NAV_GROUPS: { label: string; items: { key: NavKey; title: string; icon: an
       { key: 'vendors', title: 'Vendors', icon: Users },
       { key: 'stores', title: 'Stores', icon: StoreIcon },
       { key: 'vendor-approvals', title: 'Vendor Approvals', icon: Shield },
-      { key: 'settlements', title: 'Settlements', icon: BarChart3 },
+      { key: 'settlements', title: 'COD & Settlements', icon: BarChart3 },
     ],
   },
   {
@@ -73,8 +69,6 @@ const NAV_GROUPS: { label: string; items: { key: NavKey; title: string; icon: an
     items: [
       { key: 'categories', title: 'Categories', icon: FolderTree },
       { key: 'products', title: 'Products', icon: Package },
-      { key: 'csv-import', title: 'CSV Import', icon: FileSpreadsheet },
-      { key: 'stock', title: 'Stock', icon: Boxes },
     ],
   },
   {
@@ -84,7 +78,7 @@ const NAV_GROUPS: { label: string; items: { key: NavKey; title: string; icon: an
       { key: 'promotions', title: 'Promotions', icon: Megaphone },
       { key: 'customers', title: 'Customers', icon: Users },
       { key: 'support', title: 'Support', icon: Headphones },
-      { key: 'reports', title: 'Reports', icon: BarChart3 },
+      { key: 'reports', title: 'Order Reports', icon: BarChart3 },
       { key: 'audit', title: 'Audit History', icon: ClipboardList },
       { key: 'settings', title: 'Settings', icon: Settings },
     ],
@@ -209,7 +203,7 @@ export function App() {
           {(activeNav === 'vendor-approvals' || activeNav === 'settlements') && (
             <VendorManagementPage section={activeNav} />
           )}
-          {(activeNav === 'categories' || activeNav === 'products' || activeNav === 'csv-import' || activeNav === 'stock') && (
+          {(activeNav === 'categories' || activeNav === 'products') && (
             <CatalogAndStockPage section={activeNav} />
           )}
           {(activeNav === 'riders' || activeNav === 'coupons' || activeNav === 'promotions' || activeNav === 'customers' || activeNav === 'support' || activeNav === 'reports' || activeNav === 'settings') && (

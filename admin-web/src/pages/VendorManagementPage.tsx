@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { CodReport } from './AdminReports';
 import { api, formatPaise, statusBadgeClass } from '../api';
 
 export function VendorManagementPage({ section }: { section: 'vendor-approvals' | 'settlements' }) {
@@ -87,6 +88,8 @@ export function VendorManagementPage({ section }: { section: 'vendor-approvals' 
           }}>Copy link</button>
         </div>}
       </div>}
+
+      {section === 'settlements' && <CodReport />}
 
       {section === 'settlements' && <form className="row gap-sm" style={{ flexWrap: 'wrap', marginBlock: 12 }} onSubmit={event => {
         event.preventDefault(); void act('/admin/settlements', period);

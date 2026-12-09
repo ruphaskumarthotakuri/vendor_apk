@@ -48,9 +48,7 @@ import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import DashboardPage from './pages/DashboardPage';
 import OrdersPage from './pages/OrdersPage';
-import InventoryPage from './pages/InventoryPage';
 import ProductsPage from './pages/ProductsPage';
-import AddProductPage from './pages/AddProductPage';
 import EarningsPage from './pages/EarningsPage';
 import StoreSettingsPage from './pages/StoreSettingsPage';
 import NotificationsPage from './pages/NotificationsPage';
@@ -59,12 +57,12 @@ import ResetPasswordPage from './pages/ResetPasswordPage';
 
 // ─── Sidebar ─────────────────────────────────────────────────────────────────
 import {
-  LayoutDashboard, ShoppingBag, Package, Plus, Archive,
+  LayoutDashboard, ShoppingBag, Package,
   TrendingUp, Store, Bell, User as UserIcon, LogOut,
   Menu, X
 } from 'lucide-react';
 
-type Page = 'dashboard' | 'orders' | 'inventory' | 'products' | 'add-product' | 'earnings' | 'store' | 'notifications' | 'profile';
+type Page = 'dashboard' | 'orders' | 'products' | 'earnings' | 'store' | 'notifications' | 'profile';
 
 interface NavItem { id: Page; label: string; labelTe: string; icon: ReactNode; }
 const NAV: { group: string; items: NavItem[] }[] = [
@@ -74,8 +72,6 @@ const NAV: { group: string; items: NavItem[] }[] = [
   ]},
   { group: 'Catalog', items: [
     { id: 'products', label: 'Products', labelTe: 'ఉత్పత్తులు', icon: <Package size={16} /> },
-    { id: 'add-product', label: 'Add Product', labelTe: 'ఉత్పత్తి జోడించు', icon: <Plus size={16} /> },
-    { id: 'inventory', label: 'Inventory', labelTe: 'స్టాక్', icon: <Archive size={16} /> },
   ]},
   { group: 'Business', items: [
     { id: 'earnings', label: 'Earnings', labelTe: 'సంపాదన', icon: <TrendingUp size={16} /> },
@@ -183,11 +179,11 @@ function Shell() {
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [sidebarOpen]);
 
-  const pageLabels: Record<Page, string> = { dashboard: 'Dashboard', orders: 'Orders', inventory: 'Inventory', products: 'Products', 'add-product': 'Add Product', earnings: 'Earnings', store: 'Store Settings', notifications: 'Notifications', profile: 'My Profile' };
+  const pageLabels: Record<Page, string> = { dashboard: 'Dashboard', orders: 'Orders', products: 'Products', earnings: 'Earnings', store: 'Store Settings', notifications: 'Notifications', profile: 'My Profile' };
 
   const PageComponent: Record<Exclude<Page, 'orders'>, React.ComponentType<Record<string, never>>> = {
-    dashboard: DashboardPage, inventory: InventoryPage,
-    products: ProductsPage, 'add-product': AddProductPage,
+    dashboard: DashboardPage,
+    products: ProductsPage,
     earnings: EarningsPage, store: StoreSettingsPage,
     notifications: NotificationsPage, profile: ProfilePage,
   };

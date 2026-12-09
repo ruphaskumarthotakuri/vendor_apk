@@ -94,7 +94,7 @@ See [Rider operations and APK build](docs/rider.md) for rider onboarding, dispat
 
 Vendors register their shop with the village, district, PIN code, and shop location. Approval creates the store and adds the village if needed. Admin lists availability from active stores. Vendors can enter bank details under **My Profile**.
 
-In **Admin → Products** and **Vendor → Add Product → New Product**, choose a JPG, PNG, or WebP up to 4 MB to upload it, or paste an image URL. Vendor products are published directly to their store.
+In **Admin → Products** and **Vendor → Products → Add Product**, choose a JPG, PNG, or WebP up to 4 MB to upload it, or paste an image URL. Vendor products are published directly to their store.
 
 Enable Cloudinary uploads by setting `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` in the backend environment. Use the supplied folder `culgphg6` or override it through `CLOUDINARY_FOLDER`. For Vercel, set these on the backend project and redeploy it. The API secret belongs only in the backend environment.
 

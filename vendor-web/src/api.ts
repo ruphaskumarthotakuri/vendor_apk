@@ -58,11 +58,9 @@ export const api = {
   dashboard: () => req<DashboardData>('GET', '/vendor/dashboard'),
 
   // Catalogue
-  catalogue: (q: string, page = 1) => req<{ items: Product[]; total: number }>('GET', `/vendor/catalogue?q=${encodeURIComponent(q)}&page=${page}&limit=20`),
 
   // Inventory
   storeInventory: (storeId: string, page = 1, q = '') => req<{ items: InventoryRow[]; total: number }>('GET', `/vendor/store/${storeId}/inventory?${query({ page, q })}`),
-  addToInventory: (storeId: string, data: Record<string, unknown>) => req('POST', `/vendor/store/${storeId}/inventory`, data),
   updateInventory: (storeId: string, productId: string, data: Record<string, unknown>) => req('PUT', `/vendor/store/${storeId}/inventory/${productId}`, data),
   bulkInventory: (storeId: string, updates: unknown[]) => req<{ updated: number }>('PUT', `/vendor/store/${storeId}/inventory`, { updates }),
 
@@ -100,7 +98,7 @@ export interface BankDetailsSummary { accountName: string; accountLast4: string;
 export interface VendorProfile { user: User; vendor: VendorDoc | null; canEditBankDetails: boolean; bankDetails: BankDetailsSummary | null; }
 export interface RegistrationVillage { _id: string; name: string; district?: string; state?: string; pinCode?: string; }
 export interface DashboardData { todayOrders: number; pending: number; preparing: number; completed: number; cancelled: number; todaySalesPaise: number; activeProducts: number; outOfStock: number; lowStock: number; pendingSettlements: number; pendingSettlementPaise: number; }
-export interface Product { _id: string; name: string; nameTe: string; sku: string; imageUrl: string; unit: string; category: string; mrpPaise: number; pricePaise: number; }
+export interface Product { _id: string; vendorStore?: string | null; name: string; nameTe: string; sku: string; imageUrl: string; unit: string; category: string; mrpPaise: number; pricePaise: number; }
 export interface InventoryRow { _id: string; product: Product; availableQty: number; reservedQty: number; pricePaise: number; mrpPaise: number; active: boolean; updatedAt: string; }
 export interface Order {
   _id: string;

@@ -124,7 +124,7 @@ export function createVendorRouter({ getIo = () => null } = {}) {
         filter.product = { $in: await Product.distinct('_id', { $or: [{ name: search }, { nameTe: search }, { sku: search }] }) };
       }
       const [items, total] = await Promise.all([
-        Inventory.find(filter).populate('product', 'name nameTe sku imageUrl unit category pricePaise mrpPaise').sort({ updatedAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
+        Inventory.find(filter).populate('product', 'name nameTe sku imageUrl unit category pricePaise mrpPaise vendorStore').sort({ updatedAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
         Inventory.countDocuments(filter),
       ]);
       res.json({ items, total, page: Number(page) });
@@ -339,13 +339,16 @@ async function writeStock(req, updates) {
   return runInTransaction(async session => {
     const rows = [];
     for (const { productId, expectedQty, reason, ...changes } of updates) {
-      const inv = await Inventory.findOne({ store: storeId, product: productId }).populate('product', 'name pricePaise mrpPaise').session(session);
+      const inv = await Inventory.findOne({ store: storeId, product: productId }).populate('product', 'name pricePaise mrpPaise vendorStore').session(session);
       if (!inv?.product) throw new ApiError(404, 'NOT_FOUND', 'An inventory row no longer exists.', { productId });
       const before = inv.availableQty;
       if (expectedQty !== undefined && expectedQty !== before) {
         throw new ApiError(409, 'STOCK_CHANGED', `${inv.product.name} stock changed. Refresh and try again.`, { productId });
       }
       const price = changes.pricePaise ?? inv.pricePaise ?? inv.product.pricePaise;
+      if (String(inv.product.vendorStore) === storeId && changes.pricePaise !== undefined && changes.mrpPaise === undefined) {
+        changes.mrpPaise = price;
+      }
       const mrp = changes.mrpPaise ?? inv.mrpPaise ?? inv.product.mrpPaise;
       if ((changes.pricePaise !== undefined || changes.mrpPaise !== undefined) && price > mrp) {
         throw new ApiError(400, 'VALIDATION_ERROR', `${inv.product.name} selling price must not exceed MRP.`, { productId });

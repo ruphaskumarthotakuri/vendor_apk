@@ -1,7 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { api, formatPaise, productImageUrl, statusBadgeClass, uploadProductImage } from '../api';
 import { ProductImageField } from '../../../ui/ProductImageField';
-import { AdminVendorForm } from './AdminVendorForm';
 
 export function VillagesVendorsStoresPage({ section }: { section: 'villages' | 'vendors' | 'stores' }) {
   const [villages, setVillages] = useState<any[]>([]);
@@ -65,7 +64,6 @@ export function VillagesVendorsStoresPage({ section }: { section: 'villages' | '
 
       {section === 'vendors' && (
         <>
-          <AdminVendorForm onSaved={() => setNotice('Application submitted. Open Vendor Approvals to approve it.')} />
           <div className="card table-wrap">
             <table>
               <thead><tr><th>Vendor</th><th>Phone</th><th>Commission (%)</th><th>Status</th></tr></thead>
@@ -110,7 +108,7 @@ export function VillagesVendorsStoresPage({ section }: { section: 'villages' | '
   );
 }
 
-export function CatalogAndStockPage({ section }: { section: 'categories' | 'products' | 'csv-import' | 'stock' }) {
+export function CatalogAndStockPage({ section }: { section: 'categories' | 'products' }) {
   const [categories, setCategories] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
   const [stores, setStores] = useState<any[]>([]);
@@ -128,13 +126,8 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
   const [productSaving, setProductSaving] = useState(false);
   const [priceEdit, setPriceEdit] = useState<{ id: string; name: string; price: string; quantity: string; expectedQty: number; imageUrl: string } | null>(null);
 
-  const [csvText, setCsvText] = useState('');
-  const [csvPreview, setCsvPreview] = useState<{ hash: string; rows: { line: number; sku: string; name: string; action: string; errors: string[] }[] } | null>(null);
-  const [csvBusy, setCsvBusy] = useState(false);
 
   const [stockStore, setStockStore] = useState('');
-  const [stockProduct, setStockProduct] = useState('');
-  const [stockQty, setStockQty] = useState('25');
   const inventoryByProduct = new Map(inventory.filter(row => row.store?._id === stockStore && row.product)
     .map(row => [row.product._id, row]));
 
@@ -152,7 +145,6 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
       setStores(s.stores);
       setInventory(inv.inventory);
       if (!stockStore && s.stores.length) setStockStore(s.stores[0]._id);
-      if (!stockProduct && p.products.length) setStockProduct(p.products[0]._id);
     } catch (err: any) {
       setError(err.message);
     }
@@ -180,23 +172,6 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
     finally { setProductSaving(false); }
   }
 
-  async function importCsv(e: FormEvent) {
-    e.preventDefault();
-    setError(''); setNotice('');
-    setCsvBusy(true);
-    try {
-      if (!csvPreview) {
-        setCsvPreview(await api<NonNullable<typeof csvPreview>>('/admin/products/import/preview', { method: 'POST', body: JSON.stringify({ csv: csvText }) }));
-      } else {
-        const res = await api<{ imported: number }>('/admin/products/import', { method: 'POST', body: JSON.stringify({ csv: csvText, confirmHash: csvPreview.hash }) });
-        setNotice(`Imported ${res.imported} products from CSV.`);
-        setCsvPreview(null); setCsvText('');
-        await load();
-      }
-    } catch (err: any) { setError(err.message); }
-    finally { setCsvBusy(false); }
-  }
-
   async function savePrice(event: FormEvent) {
     event.preventDefault();
     if (!priceEdit || uploadingEditImage || productSaving || !stockStore) return;
@@ -210,19 +185,6 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
       setPriceEdit(null); setNotice('Product updated.'); await load();
     } catch (err: any) { setError(err.message); }
     finally { setProductSaving(false); }
-  }
-
-  async function updateStock(e: FormEvent) {
-    e.preventDefault();
-    setError(''); setNotice('');
-    try {
-      await api(`/admin/stores/${stockStore}/inventory/${stockProduct}`, {
-        method: 'PUT',
-        body: JSON.stringify({ availableQty: Number(stockQty) }),
-      });
-      setNotice('Inventory updated.');
-      await load();
-    } catch (err: any) { setError(err.message); }
   }
 
   return (
@@ -294,60 +256,6 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
         </>
       )}
 
-      {section === 'csv-import' && (
-        <form className="card" onSubmit={importCsv}>
-          <strong style={{ display: 'block', marginBottom: 8 }}>CSV Product Import</strong>
-          <label className="field">CSV file<input type="file" accept=".csv,text/csv" disabled={csvBusy} onChange={async event => {
-            const file = event.target.files?.[0];
-            if (!file) return;
-            if (file.size > 500_000) { setError('Choose a CSV file under 500 KB.'); return; }
-            setCsvPreview(null);
-            try { setCsvText(await file.text()); } catch { setError('Unable to read this file.'); }
-          }} /></label>
-          <label className="field">CSV contents<textarea className="textarea" rows={6} required disabled={csvBusy} style={{ width: '100%', marginBottom: 10 }} value={csvText}
-            placeholder="sku,name,mrpPaise,pricePaise" onChange={e => { setCsvText(e.target.value); setCsvPreview(null); }} /></label>
-          {csvPreview && <div className="table-wrap"><table><thead><tr><th>Line</th><th>SKU</th><th>Product</th><th>Action</th><th>Validation</th></tr></thead><tbody>
-            {csvPreview.rows.map(row => <tr key={row.line}><td>{row.line}</td><td>{row.sku}</td><td>{row.name}</td><td>{row.action}</td><td>{row.errors.join(' · ') || 'Ready'}</td></tr>)}
-          </tbody></table></div>}
-          <button className="btn btn-primary" disabled={csvBusy || !!csvPreview?.rows.some(row => row.errors.length)}>{csvPreview ? `Confirm import of ${csvPreview.rows.length} products` : 'Preview CSV'}</button>
-        </form>
-      )}
-
-      {section === 'stock' && (
-        <>
-          <form className="card form-grid" onSubmit={updateStock}>
-            <div className="field">
-              <label>Store</label>
-              <select className="select" value={stockStore} onChange={e => setStockStore(e.target.value)}>
-                {stores.map(s => <option key={s._id} value={s._id}>{s.name}</option>)}
-              </select>
-            </div>
-            <div className="field">
-              <label>Product</label>
-              <select className="select" value={stockProduct} onChange={e => setStockProduct(e.target.value)}>
-                {products.map(p => <option key={p._id} value={p._id}>{p.name} ({p.sku})</option>)}
-              </select>
-            </div>
-            <div className="field"><label>Available Qty</label><input className="input" type="number" min={0} value={stockQty} onChange={e => setStockQty(e.target.value)} /></div>
-            <div className="field" style={{ justifyContent: 'end' }}><button className="btn btn-primary">Update Stock</button></div>
-          </form>
-          <div className="card table-wrap">
-            <table>
-              <thead><tr><th>Store</th><th>Product</th><th>Available</th><th>Reserved</th></tr></thead>
-              <tbody>
-                {inventory.map(row => (
-                  <tr key={row._id}>
-                    <td>{row.store?.name || '—'}</td>
-                    <td><strong>{row.product?.name || '—'}</strong></td>
-                    <td><strong>{row.availableQty}</strong></td>
-                    <td>{row.reservedQty}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
     </div>
   );
 }
