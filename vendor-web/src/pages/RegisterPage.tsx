@@ -8,7 +8,6 @@ export default function RegisterPage({ onBack }: { onBack: () => void }) {
   const [form, setForm] = useState({
     ownerName: '', phone: '', email: '', shopName: '', shopCategory: 'grocery',
     shopAddress: '', villageId: '', pinCode: '', password: '', confirmPassword: '',
-    accountName: '', accountNumber: '', ifsc: '',
   });
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -62,11 +61,6 @@ export default function RegisterPage({ onBack }: { onBack: () => void }) {
         pinCode: form.pinCode,
         coordinates,
         password: form.password,
-        bankDetails: {
-          accountName: form.accountName,
-          accountNumber: form.accountNumber,
-          ifsc: form.ifsc,
-        },
       });
       setSubmitted(true);
       showToast('Registration submitted for admin approval!', 'success');
@@ -99,8 +93,8 @@ export default function RegisterPage({ onBack }: { onBack: () => void }) {
     <div className="auth-wrap" style={{ padding: '24px 12px' }}>
       <div className="auth-card" style={{ maxWidth: 540 }}>
         <div className="auth-logo">
-          <div className="auth-logo-name">Register Your Village Shop</div>
-          <div className="auth-logo-sub">Start selling groceries on GramBasket</div>
+          <div className="auth-logo-name">Register Your Shop</div>
+          <div className="auth-logo-sub">Create your vendor account and register your shop together.</div>
         </div>
 
         <form onSubmit={handleSubmit}>
@@ -168,26 +162,8 @@ export default function RegisterPage({ onBack }: { onBack: () => void }) {
             <input className="form-input" value={form.shopAddress} onChange={e => set('shopAddress', e.target.value)} required />
           </div>
 
-          <div className="section-title mt-4" style={{ fontSize: 13 }}>Bank / Settlement Details (optional)</div>
-          <div className="flex gap-3">
-            <div className="form-group flex-1">
-              <label className="form-label">Account Holder Name</label>
-              <input className="form-input" value={form.accountName} onChange={e => set('accountName', e.target.value)} />
-            </div>
-          </div>
-          <div className="flex gap-3">
-            <div className="form-group flex-1">
-              <label className="form-label">Account Number</label>
-              <input className="form-input" value={form.accountNumber} onChange={e => set('accountNumber', e.target.value)} />
-            </div>
-            <div className="form-group flex-1">
-              <label className="form-label">IFSC Code</label>
-              <input className="form-input" value={form.ifsc} onChange={e => set('ifsc', e.target.value)} />
-            </div>
-          </div>
-
           <button className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 14px' }} disabled={busy || locating || !villages.length}>
-            {busy ? 'Submitting...' : 'Submit Registration'}
+            {busy ? 'Submitting...' : 'Register Shop'}
           </button>
         </form>
 

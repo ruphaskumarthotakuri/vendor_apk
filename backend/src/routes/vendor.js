@@ -8,7 +8,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { assertVendorScope, hashPassword, requireAuth, requireRole, validate } from '../lib/auth.js';
 import { runInTransaction } from '../db.js';
-import { coordinates, dateRange, escapeSearch, indiaDateRange, objectId, orderFilters, pagination, registration,
+import { bankDetailsInput, coordinates, dateRange, escapeSearch, indiaDateRange, objectId, orderFilters, pagination, registration,
   stockAdd, stockBatch, stockEdit, storeEdit, storeProductCreate } from '../lib/vendorInput.js';
 import {
   Inventory,
@@ -297,13 +297,39 @@ export function createVendorRouter({ getIo = () => null } = {}) {
     try {
       const user = await User.findById(req.user.id).lean();
       if (!user) throw new ApiError(404, 'NOT_FOUND', 'User not found.');
-      let vendor = null;
-      if (user.vendorId) vendor = await Vendor.findById(user.vendorId).lean();
-      res.json({ user: { id: user._id, name: user.name, email: user.email, phone: user.phone, role: user.role, storeIds: user.storeIds }, vendor });
+      const account = user.vendorId && await Vendor.findById(user.vendorId)
+        .select('name phone email registrationStatus commissionPercent ownerId bankDetails').lean();
+      const { bankDetails, ownerId, ...vendor } = account || {};
+      const ownsAccount = user.role === 'vendor' && (!ownerId || String(ownerId) === req.user.id);
+      res.set('Cache-Control', 'no-store').json({
+        user: { id: user._id, name: user.name, email: user.email, phone: user.phone, role: user.role, storeIds: user.storeIds },
+        vendor: account ? vendor : null,
+        canEditBankDetails: Boolean(account && ownsAccount),
+        bankDetails: ownsAccount ? bankDetailsSummary(bankDetails) : null,
+      });
     } catch (err) { next(err); }
   });
 
+  router.put('/profile/bank-details', requireRole('vendor'), validate(bankDetailsInput), async (req, res) => {
+    const user = await User.findById(req.user.id).select('vendorId').lean();
+    if (!user?.vendorId) throw new ApiError(404, 'VENDOR_NOT_FOUND', 'Vendor profile not found.');
+    const { accountName, accountNumber, ifsc } = req.body;
+    const account = await Vendor.findOneAndUpdate(
+      { _id: user.vendorId, $or: [{ ownerId: req.user.id }, { ownerId: null }] },
+      { $set: { 'bankDetails.accountName': accountName, 'bankDetails.accountNumber': accountNumber, 'bankDetails.ifsc': ifsc } },
+      { returnDocument: 'after', runValidators: true },
+    ).select('bankDetails').lean();
+    if (!account) throw new ApiError(404, 'VENDOR_NOT_FOUND', 'Vendor profile not found.');
+    res.set('Cache-Control', 'no-store').json({ bankDetails: bankDetailsSummary(account.bankDetails) });
+  });
+
   return router;
+}
+
+function bankDetailsSummary(details) {
+  if (!details?.accountNumber) return null;
+  const { accountName, accountNumber, ifsc } = details;
+  return { accountName, accountLast4: accountNumber.slice(-4), ifsc };
 }
 
 async function writeStock(req, updates) {

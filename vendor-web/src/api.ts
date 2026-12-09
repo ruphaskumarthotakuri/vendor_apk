@@ -44,7 +44,9 @@ async function req<T = unknown>(method: string, path: string, body?: unknown): P
 export const api = {
   // Auth
   login: (email: string, password: string) => req<{ token: string; user: User }>('POST', '/auth/vendor/login', { email, password }),
-  me: () => req<{ user: User; vendor: VendorDoc }>('GET', '/vendor/profile'),
+  me: () => req<VendorProfile>('GET', '/vendor/profile'),
+  updateBankDetails: (data: { accountName: string; accountNumber: string; ifsc: string }) =>
+    req<{ bankDetails: BankDetailsSummary }>('PUT', '/vendor/profile/bank-details', data),
   resetPassword: (token: string, password: string) => req('POST', '/auth/vendor/reset-password', { token, password }),
 
   // Registration
@@ -95,6 +97,8 @@ export const api = {
 // Types
 export interface User { id: string; name: string; email: string; phone: string; role: string; storeIds: string[]; }
 export interface VendorDoc { _id: string; name: string; phone: string; email: string; registrationStatus: string; commissionPercent: number; }
+export interface BankDetailsSummary { accountName: string; accountLast4: string; ifsc: string; }
+export interface VendorProfile { user: User; vendor: VendorDoc | null; canEditBankDetails: boolean; bankDetails: BankDetailsSummary | null; }
 export interface RegistrationVillage { _id: string; name: string; district?: string; state?: string; pinCode?: string; }
 export interface DashboardData { todayOrders: number; pending: number; preparing: number; completed: number; cancelled: number; todaySalesPaise: number; activeProducts: number; outOfStock: number; lowStock: number; pendingSettlements: number; pendingSettlementPaise: number; }
 export interface Product { _id: string; name: string; nameTe: string; sku: string; imageUrl: string; unit: string; category: string; mrpPaise: number; pricePaise: number; }

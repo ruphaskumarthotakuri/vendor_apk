@@ -126,7 +126,7 @@ export function createAdminRouter({ getIo }) {
 
   router.get('/vendors', async (_req, res, next) => {
     try {
-      const vendors = await Vendor.find().sort({ name: 1 }).lean();
+      const vendors = await Vendor.find().select('-bankDetails').sort({ name: 1 }).lean();
       res.json({ vendors });
     } catch (err) {
       next(err);
@@ -135,7 +135,7 @@ export function createAdminRouter({ getIo }) {
 
   router.patch('/vendors/:id', requireRole('admin'), validate(vendorSchema.partial()), async (req, res, next) => {
     try {
-      const vendor = await Vendor.findByIdAndUpdate(req.params.id, req.body, { new: true });
+      const vendor = await Vendor.findByIdAndUpdate(req.params.id, req.body, { returnDocument: 'after' }).select('-bankDetails');
       if (!vendor) throw new ApiError(404, 'VENDOR_NOT_FOUND', 'Vendor not found.');
       res.json({ vendor });
     } catch (err) {
@@ -834,7 +834,7 @@ export function createAdminRouter({ getIo }) {
   router.get('/vendor-registrations', requireRole('admin'), async (req, res, next) => {
     try {
       const filter = req.query.status ? { status: req.query.status } : {};
-      const items = await VendorRegistration.find(filter).sort({ createdAt: -1 }).lean();
+      const items = await VendorRegistration.find(filter).select('-bankDetails').sort({ createdAt: -1 }).lean();
       res.json({ items });
     } catch (err) { next(err); }
   });

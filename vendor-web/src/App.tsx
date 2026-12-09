@@ -83,7 +83,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   ]},
   { group: 'Account', items: [
     { id: 'notifications', label: 'Notifications', labelTe: 'నోటిఫికేషన్లు', icon: <Bell size={16} /> },
-    { id: 'profile', label: 'Profile', labelTe: 'ప్రొఫైల్', icon: <UserIcon size={16} /> },
+    { id: 'profile', label: 'My Profile', labelTe: 'ప్రొఫైల్', icon: <UserIcon size={16} /> },
   ]},
 ];
 
@@ -183,7 +183,7 @@ function Shell() {
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [sidebarOpen]);
 
-  const pageLabels: Record<Page, string> = { dashboard: 'Dashboard', orders: 'Orders', inventory: 'Inventory', products: 'Products', 'add-product': 'Add Product', earnings: 'Earnings', store: 'Store Settings', notifications: 'Notifications', profile: 'Profile' };
+  const pageLabels: Record<Page, string> = { dashboard: 'Dashboard', orders: 'Orders', inventory: 'Inventory', products: 'Products', 'add-product': 'Add Product', earnings: 'Earnings', store: 'Store Settings', notifications: 'Notifications', profile: 'My Profile' };
 
   const PageComponent: Record<Exclude<Page, 'orders'>, React.ComponentType<Record<string, never>>> = {
     dashboard: DashboardPage, inventory: InventoryPage,

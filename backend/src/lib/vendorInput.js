@@ -20,13 +20,13 @@ export const registration = z.object({
   ownerName: text(120).min(1), phone, email: text(254).toLowerCase().email(), password: vendorPassword,
   shopName: text(120).min(1), shopCategory: z.enum(['grocery', 'vegetables', 'dairy', 'supermarket']).default('grocery'),
   shopAddress: text(350).min(1), villageId: objectId, pinCode: pinCode.default(''), coordinates: coordinates.optional(),
-  bankDetails: z.object({
-    accountName: optionalText(120), accountNumber: z.string().trim().regex(/^(?:\d{6,20})?$/).default(''),
-    ifsc: z.string().trim().toUpperCase().regex(/^(?:[A-Z]{4}0[A-Z0-9]{6})?$/).default(''),
-  }).optional(),
-}).refine(({ bankDetails: bank }) => !bank || !Object.values(bank).some(Boolean) || Object.values(bank).every(Boolean), {
-  path: ['bankDetails'], message: 'Provide the account holder, account number, and IFSC together.',
 });
+
+export const bankDetailsInput = z.object({
+  accountName: text(120).min(1, 'Enter the account holder name.'),
+  accountNumber: z.string().trim().regex(/^\d{6,20}$/, 'Enter a 6–20 digit account number.'),
+  ifsc: z.string().trim().toUpperCase().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'Enter a valid 11-character IFSC.'),
+}).strict();
 
 const quantity = z.number().int().min(0).max(1_000_000);
 const money = z.number().int().min(1).max(100_000_000);

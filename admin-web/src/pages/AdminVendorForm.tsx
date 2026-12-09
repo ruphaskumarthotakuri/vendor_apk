@@ -3,7 +3,7 @@ import { api } from '../api';
 import { LocationPicker, type Coordinates } from './LocationPicker';
 
 const blank = { ownerName: '', phone: '', shopName: '', shopCategory: 'grocery', email: '', password: '', confirmation: '',
-  villageId: '', pinCode: '', shopAddress: '', accountName: '', accountNumber: '', ifsc: '' };
+  villageId: '', pinCode: '', shopAddress: '' };
 type Village = { _id: string; name: string; district?: string; pinCode?: string; active: boolean };
 
 export function AdminVendorForm({ villages, onSaved }: { villages: Village[]; onSaved: () => void }) {
@@ -33,11 +33,11 @@ export function AdminVendorForm({ villages, onSaved }: { villages: Village[]; on
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (form.password !== form.confirmation) { setError('Passwords must match.'); return; }
-    const { confirmation, accountName, accountNumber, ifsc, ...registration } = form;
+    const { confirmation, ...registration } = form;
     setBusy(true); setError('');
     try {
       await api('/admin/vendor-registrations', { method: 'POST', body: JSON.stringify({ ...registration,
-        coordinates: point ?? undefined, bankDetails: { accountName, accountNumber, ifsc } }) });
+        coordinates: point ?? undefined }) });
       setForm(blank); setPoint(null); setLocationMessage(''); onSaved();
     } catch (err) { setError(err instanceof Error ? err.message : 'Unable to register vendor.'); }
     finally { setBusy(false); }
@@ -70,10 +70,6 @@ export function AdminVendorForm({ villages, onSaved }: { villages: Village[]; on
     {input('shopAddress', 'Shop address', { required: true, maxLength: 350 })}
     <LocationPicker value={point} onChange={location => void detect(location)} />
     {locationMessage && <p className="muted" role="status" style={{ gridColumn: '1 / -1' }}>{locationMessage}</p>}
-    <strong style={{ gridColumn: '1 / -1' }}>Bank details (optional)</strong>
-    {input('accountName', 'Account holder name', { maxLength: 120 })}
-    {input('accountNumber', 'Account number', { inputMode: 'numeric', maxLength: 20, pattern: '[0-9]{6,20}' })}
-    {input('ifsc', 'IFSC code', { maxLength: 11 })}
     <div className="field" style={{ justifyContent: 'end' }}><button className="btn btn-primary" disabled={busy || detecting || !villages.some(village => village.active)}>Submit for approval</button></div>
     {!villages.some(village => village.active) && <p className="muted" style={{ gridColumn: '1 / -1' }}>Add an active village before registering a shop.</p>}
   </form>;

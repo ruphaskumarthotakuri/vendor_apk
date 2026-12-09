@@ -698,7 +698,8 @@ test('Vendor onboarding, stock validation, dated orders, and COD statements', as
     shopAddress: 'First Street', villageId: village.id, coordinates: centre.coordinates, pinCode: '500001' };
   const register = body => api('/vendor/register', { method: 'POST', body });
   assert.equal((await register({ ...registration, phone: 'abc', email: 'bad', pinCode: 'xyz' })).status, 400);
-  const application = await register(registration);
+  const bank = { accountName: 'Test Vendor', accountNumber: '001234567890', ifsc: 'test0123456' };
+  const application = await register({ ...registration, bankDetails: bank });
   assert.equal(application.status, 201, JSON.stringify(application.data));
   assert.equal((await register({ ...registration, email: 'another-vendor@example.test', phone: '+91 9876501234' })).status, 409);
   const login = body => api('/auth/vendor/login', { method: 'POST', body });
@@ -707,6 +708,8 @@ test('Vendor onboarding, stock validation, dated orders, and COD statements', as
   assert.equal(approval.status, 200, JSON.stringify(approval.data));
   const { storeId, vendorId } = approval.data;
   assert.equal(String((await Store.findById(storeId)).village), village.id);
+  assert.equal(await Store.countDocuments({ vendor: vendorId }), 1);
+  assert.equal((await Vendor.findById(vendorId)).bankDetails.accountNumber, '');
   const session = await login(credentials);
   assert.equal(session.status, 200, JSON.stringify(session.data));
   let token = session.data.token;
@@ -722,6 +725,26 @@ test('Vendor onboarding, stock validation, dated orders, and COD statements', as
   const newLogin = await login({ ...credentials, password: 'VendorNewPassword987!' });
   assert.equal(newLogin.status, 200);
   token = newLogin.data.token;
+
+  const bankPath = '/profile/bank-details';
+  const initialProfile = await shop('/profile');
+  assert.equal(initialProfile.data.canEditBankDetails, true);
+  assert.equal(initialProfile.data.bankDetails, null);
+  assert.equal((await api(`/vendor${bankPath}`, { method: 'PUT', body: bank })).status, 401);
+  assert.equal((await operate(`/vendor${bankPath}`, bank, 'PUT')).status, 403);
+  assert.equal((await shop(bankPath, 'PUT', { ...bank, accountNumber: '12' })).status, 400);
+  assert.equal((await shop(bankPath, 'PUT', { ...bank, ifsc: 'INVALID' })).status, 400);
+  assert.equal((await shop(bankPath, 'PUT', { ...bank, vendorId })).status, 400);
+  const bankSaved = await shop(bankPath, 'PUT', bank);
+  assert.equal(bankSaved.status, 200, JSON.stringify(bankSaved.data));
+  assert.deepEqual(bankSaved.data.bankDetails, { accountName: bank.accountName, accountLast4: '7890', ifsc: 'TEST0123456' });
+  const profile = await shop('/profile');
+  assert.deepEqual(profile.data.bankDetails, bankSaved.data.bankDetails);
+  assert.equal(profile.data.vendor.bankDetails, undefined);
+  assert.equal(JSON.stringify(profile.data).includes(bank.accountNumber), false);
+  assert.equal((await Vendor.findById(vendorId)).bankDetails.accountNumber, bank.accountNumber);
+  const adminVendors = await operate('/admin/vendors', undefined, 'GET');
+  assert.equal(adminVendors.data.vendors.find(vendor => vendor._id === vendorId).bankDetails, undefined);
 
   const product = await Product.create({ name: 'Vendor test rice', sku: 'VENDOR-TEST', pricePaise: 1000, mrpPaise: 1200 });
   const stock = `/store/${storeId}/inventory`;
