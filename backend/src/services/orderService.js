@@ -352,7 +352,7 @@ export async function assignRider({ orderId, riderId, actorUser, io = null }) {
     if (!rider || !rider.active) {
       throw new ApiError(404, 'RIDER_NOT_FOUND', 'Rider is unavailable or inactive.');
     }
-    if (rider.approval) throw new ApiError(409, 'APP_RIDER_REQUIRES_OFFER', 'Send app riders an offer from Delivery Operations.');
+    if (rider.approval) throw new ApiError(409, 'APP_RIDER_REQUIRES_OFFER', 'App riders must accept a delivery offer before assignment.');
     if (String(rider.village) !== String(order.village)) {
       throw new ApiError(422, 'RIDER_VILLAGE_MISMATCH', 'Rider does not belong to the order village.');
     }

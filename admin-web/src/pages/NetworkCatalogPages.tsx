@@ -118,9 +118,6 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const [catName, setCatName] = useState('');
-  const [catTe, setCatTe] = useState('');
-  const [catSlug, setCatSlug] = useState('');
 
   const [pName, setPName] = useState('');
   const [pPrice, setPPrice] = useState('');
@@ -162,17 +159,6 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
   }
 
   useEffect(() => { load(); }, [section]);
-
-  async function addCategory(e: FormEvent) {
-    e.preventDefault();
-    setError(''); setNotice('');
-    try {
-      await api('/admin/categories', { method: 'POST', body: JSON.stringify({ name: catName, nameTe: catTe, slug: catSlug || catName.toLowerCase().replace(/\s+/g, '-') }) });
-      setCatName(''); setCatTe(''); setCatSlug('');
-      setNotice('Category saved.');
-      await load();
-    } catch (err: any) { setError(err.message); }
-  }
 
   async function addProduct(e: FormEvent) {
     e.preventDefault();
@@ -246,17 +232,12 @@ export function CatalogAndStockPage({ section }: { section: 'categories' | 'prod
 
       {section === 'categories' && (
         <>
-          <form className="card form-grid" onSubmit={addCategory}>
-            <div className="field"><label>Category Name</label><input className="input" required value={catName} onChange={e => setCatName(e.target.value)} /></div>
-            <div className="field"><label>Telugu Name</label><input className="input" value={catTe} onChange={e => setCatTe(e.target.value)} /></div>
-            <div className="field"><label>Slug</label><input className="input" value={catSlug} onChange={e => setCatSlug(e.target.value)} placeholder="staples" /></div>
-            <div className="field" style={{ justifyContent: 'end' }}><button className="btn btn-primary">Add Category</button></div>
-          </form>
           <div className="card table-wrap">
             <table>
               <thead><tr><th>Name</th><th>Telugu</th><th>Slug</th></tr></thead>
               <tbody>
                 {categories.map(c => <tr key={c._id}><td><strong>{c.name}</strong></td><td>{c.nameTe || '—'}</td><td>{c.slug}</td></tr>)}
+                {!categories.length && <tr><td colSpan={3} className="muted">No categories yet.</td></tr>}
               </tbody>
             </table>
           </div>

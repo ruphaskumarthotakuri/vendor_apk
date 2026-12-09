@@ -511,15 +511,6 @@ export function createAdminRouter({ getIo }) {
     }
   });
 
-  router.post('/categories', requireRole('admin'), validate(categorySchema), async (req, res, next) => {
-    try {
-      const category = await Category.create(req.body);
-      res.status(201).json({ category });
-    } catch (err) {
-      next(err);
-    }
-  });
-
   router.patch('/categories/:id', requireRole('admin'), validate(categorySchema.partial()), async (req, res, next) => {
     try {
       const category = await Category.findByIdAndUpdate(req.params.id, req.body, { new: true });

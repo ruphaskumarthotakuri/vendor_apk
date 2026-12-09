@@ -3,7 +3,6 @@ import {
   BarChart3,
   Boxes,
   ClipboardList,
-  Compass,
   FileSpreadsheet,
   FolderTree,
   Headphones,
@@ -27,7 +26,6 @@ import { LoginPage } from './pages/LoginPage';
 import { CatalogAndStockPage, VillagesVendorsStoresPage } from './pages/NetworkCatalogPages';
 import { OrdersWorkspace } from './pages/OrdersWorkspace';
 import { VendorManagementPage } from './pages/VendorManagementPage';
-import { DeliveryOperations } from './pages/DeliveryOperations';
 import { AdminAuditPage } from './pages/AdminReports';
 
 type NavKey =
@@ -43,7 +41,6 @@ type NavKey =
   | 'csv-import'
   | 'stock'
   | 'riders'
-  | 'delivery'
   | 'coupons'
   | 'promotions'
   | 'customers'
@@ -59,7 +56,6 @@ const NAV_GROUPS: { label: string; items: { key: NavKey; title: string; icon: an
       { key: 'dashboard', title: 'Dashboard & Queue', icon: LayoutDashboard },
       { key: 'orders', title: 'Orders', icon: ClipboardList },
       { key: 'riders', title: 'Riders', icon: Truck },
-      { key: 'delivery', title: 'Delivery Operations', icon: Compass },
     ],
   },
   {
@@ -159,7 +155,7 @@ export function App() {
         {NAV_GROUPS.map(group => (
           <div key={group.label}>
             <div className="nav-group-label">{group.label}</div>
-            {group.items.filter(item => item.key !== 'delivery' || user.role === 'admin').map((item) => {
+            {group.items.map((item) => {
               const Icon = item.icon;
               return (
                 <button
@@ -204,7 +200,6 @@ export function App() {
         </header>
 
         <main className="page-content">
-          {activeNav === 'delivery' && user.role === 'admin' && <DeliveryOperations refreshTick={refreshTick} />}
           {(activeNav === 'dashboard' || activeNav === 'orders') && (
             <OrdersWorkspace mode={activeNav} refreshTick={refreshTick} />
           )}
