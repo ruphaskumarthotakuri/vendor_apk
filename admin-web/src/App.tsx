@@ -38,7 +38,6 @@ type NavKey =
   | 'stores'
   | 'service-areas'
   | 'vendor-approvals'
-  | 'product-approvals'
   | 'settlements'
   | 'categories'
   | 'products'
@@ -72,7 +71,6 @@ const NAV_GROUPS: { label: string; items: { key: NavKey; title: string; icon: an
       { key: 'stores', title: 'Stores', icon: StoreIcon },
       { key: 'service-areas', title: 'Service Areas', icon: Compass },
       { key: 'vendor-approvals', title: 'Vendor Approvals', icon: Shield },
-      { key: 'product-approvals', title: 'Product Approvals', icon: Package },
       { key: 'settlements', title: 'Settlements', icon: BarChart3 },
     ],
   },
@@ -215,7 +213,7 @@ export function App() {
           {(activeNav === 'villages' || activeNav === 'vendors' || activeNav === 'stores' || activeNav === 'service-areas') && (
             <VillagesVendorsStoresPage section={activeNav} />
           )}
-          {(activeNav === 'vendor-approvals' || activeNav === 'product-approvals' || activeNav === 'settlements') && (
+          {(activeNav === 'vendor-approvals' || activeNav === 'settlements') && (
             <VendorManagementPage section={activeNav} />
           )}
           {(activeNav === 'categories' || activeNav === 'products' || activeNav === 'csv-import' || activeNav === 'stock') && (

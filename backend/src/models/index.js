@@ -90,6 +90,7 @@ storeSchema.index({ location: '2dsphere' });
 
 const productSchema = new Schema({
   sku: { type: String, required: true, unique: true, trim: true },
+  vendorStore: { type: Schema.Types.ObjectId, ref: 'Store', default: null },
   name: { type: String, required: true, trim: true },
   nameTe: { type: String, trim: true, default: '' },
   aliases: [{ type: String, trim: true }],
@@ -396,30 +397,6 @@ const vendorRegistrationSchema = new Schema({
   approvedUserId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
 }, { timestamps: true });
 
-const productApprovalRequestSchema = new Schema({
-  vendorId: { type: Schema.Types.ObjectId, ref: 'Vendor', required: true, index: true },
-  storeId: { type: Schema.Types.ObjectId, ref: 'Store', required: true },
-  submittedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
-  availableQty: { type: Number, default: 0, min: 0, max: 1_000_000 },
-  product: {
-    sku: String,
-    name: { type: String, required: true },
-    nameTe: { type: String, default: '' },
-    category: { type: String, default: 'general' },
-    unit: { type: String, default: '1 unit' },
-    description: { type: String, default: '' },
-    imageUrl: { type: String, default: '' },
-    mrpPaise: { type: Number, required: true, min: 1 },
-    pricePaise: { type: Number, required: true, min: 1 },
-    aliases: [String],
-    brand: { type: String, default: '' },
-    barcode: { type: String, default: '' },
-  },
-  status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending', index: true },
-  adminNote: { type: String, default: '' },
-  approvedProductId: { type: Schema.Types.ObjectId, ref: 'Product', default: null },
-}, { timestamps: true });
-
 const inventoryLogSchema = new Schema({
   store: { type: Schema.Types.ObjectId, ref: 'Store', required: true, index: true },
   product: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
@@ -472,6 +449,5 @@ export const SupportTicket = model('SupportTicket', supportTicketSchema);
 export const CoverageRequest = model('CoverageRequest', coverageRequestSchema);
 export const BusinessSettings = model('BusinessSettings', businessSettingsSchema);
 export const VendorRegistration = model('VendorRegistration', vendorRegistrationSchema);
-export const ProductApprovalRequest = model('ProductApprovalRequest', productApprovalRequestSchema);
 export const InventoryLog = model('InventoryLog', inventoryLogSchema);
 export const Settlement = model('Settlement', settlementSchema);

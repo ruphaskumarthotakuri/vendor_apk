@@ -3,19 +3,19 @@
  * Vendors are local shop owners who manage their own store's products, inventory, and orders.
  * Identity is always derived from the JWT, never trusted from the request body.
  */
+import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { assertVendorScope, hashPassword, requireAuth, requireRole, validate } from '../lib/auth.js';
 import { runInTransaction } from '../db.js';
-import { coordinates, dateRange, escapeSearch, indiaDateRange, objectId, orderFilters, pagination, productRequest, registration,
-  stockAdd, stockBatch, stockEdit, storeEdit } from '../lib/vendorInput.js';
+import { coordinates, dateRange, escapeSearch, indiaDateRange, objectId, orderFilters, pagination, registration,
+  stockAdd, stockBatch, stockEdit, storeEdit, storeProductCreate } from '../lib/vendorInput.js';
 import {
   Inventory,
   InventoryLog,
   Notification,
   Order,
   Product,
-  ProductApprovalRequest,
   Settlement,
   Store,
   User,
@@ -102,9 +102,10 @@ export function createVendorRouter({ getIo = () => null } = {}) {
       const skip = (page - 1) * limit;
       const search = new RegExp(escapeSearch(q), 'i');
       const qFilter = q ? { $or: [{ name: search }, { nameTe: search }, { aliases: search }, { sku: search }] } : {};
+      const filter = { ...qFilter, active: true, vendorStore: null };
       const [items, total] = await Promise.all([
-        Product.find({ ...qFilter, active: true }).sort({ name: 1 }).skip(skip).limit(Number(limit)).lean(),
-        Product.countDocuments({ ...qFilter, active: true }),
+        Product.find(filter).sort({ name: 1 }).skip(skip).limit(Number(limit)).lean(),
+        Product.countDocuments(filter),
       ]);
       res.json({ items, total, page: Number(page) });
     } catch (err) { next(err); }
@@ -134,7 +135,7 @@ export function createVendorRouter({ getIo = () => null } = {}) {
     try {
       assertVendorScope(req.user, req.params.storeId);
       const { productId, pricePaise, mrpPaise, availableQty = 0 } = req.body;
-      const product = await Product.findOne({ _id: productId, active: true }).lean();
+      const product = await Product.findOne({ _id: productId, active: true, vendorStore: null }).lean();
       if (!product) throw new ApiError(404, 'NOT_FOUND', 'Product not found.');
       const mrp = mrpPaise ?? product.mrpPaise;
       if (pricePaise > mrp) throw new ApiError(400, 'VALIDATION_ERROR', 'Selling price must not exceed MRP.');
@@ -158,26 +159,33 @@ export function createVendorRouter({ getIo = () => null } = {}) {
     res.json({ ok: true, updated: rows.length });
   });
 
-  /* ─────────── New product requests ─────────── */
-  router.post('/products/request', validate(productRequest), async (req, res, next) => {
-    try {
-      const { storeId, product, availableQty } = req.body;
-      assertVendorScope(req.user, storeId);
-      // Find vendor id from storeId
-      const store = await Store.findById(storeId).lean();
-      if (!store) throw new ApiError(404, 'NOT_FOUND', 'Store not found.');
-      const request = await ProductApprovalRequest.create({ vendorId: store.vendor, storeId, submittedBy: req.user.id, product, availableQty });
-      res.status(201).json({ ok: true, requestId: request._id, status: request.status });
-    } catch (err) { next(err); }
-  });
+  router.post('/store/:storeId/products', validate(storeProductCreate), async (req, res) => {
+    const { storeId } = req.params;
+    assertVendorScope(req.user, storeId);
+    if (!objectId.safeParse(storeId).success) throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid store ID.');
+    const { name, pricePaise, availableQty, imageUrl, submissionId } = req.body;
+    const reference = createHash('sha256').update(JSON.stringify([storeId, submissionId, name, pricePaise, availableQty, imageUrl]))
+      .digest('hex').toUpperCase();
+    const sku = `VND-${reference}`;
 
-  router.get('/products/requests', async (req, res, next) => {
     try {
-      const storeIds = await getVendorStores(req.user);
-      const filter = storeIds ? { storeId: { $in: storeIds } } : {};
-      const requests = await ProductApprovalRequest.find(filter).sort({ createdAt: -1 }).lean();
-      res.json({ items: requests });
-    } catch (err) { next(err); }
+      const product = await runInTransaction(async session => {
+        if (!await Store.exists({ _id: storeId }).session(session)) throw new ApiError(404, 'NOT_FOUND', 'Store not found.');
+        const [row] = await Product.create([{
+          sku, name, imageUrl, pricePaise, mrpPaise: pricePaise, vendorStore: storeId,
+        }], { session });
+        await Inventory.create([{
+          store: storeId, product: row._id, pricePaise, mrpPaise: pricePaise, availableQty,
+        }], { session });
+        return row;
+      });
+      res.status(201).json({ product });
+    } catch (err) {
+      if (err.code !== 11000) throw err;
+      const product = await Product.findOne({ sku, vendorStore: storeId }).lean();
+      if (!product) throw err;
+      res.json({ product });
+    }
   });
 
   /* ─────────── Orders ─────────── */

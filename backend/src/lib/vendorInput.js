@@ -38,12 +38,13 @@ export const stockEdit = stockFields.refine(hasEdits, 'Enter at least one change
 export const stockBatch = z.object({ updates: z.array(stockFields.extend({ productId: objectId }).refine(hasEdits)).min(1).max(50) })
   .refine(({ updates }) => new Set(updates.map(row => row.productId.toLowerCase())).size === updates.length, 'Each product may appear once.');
 
-export const productRequest = z.object({ storeId: objectId, availableQty: quantity.default(0), product: z.object({
-  name: text(120).min(1), nameTe: optionalText(120), sku: optionalText(80), category: text(80).min(1).default('general'), unit: text(80).min(1).default('1 unit'),
-  pricePaise: money, mrpPaise: money.optional(), description: optionalText(1000),
-  imageUrl: optionalText(500).refine(value => !value || /^https?:\/\//i.test(value) && URL.canParse(value), 'Enter a valid HTTP or HTTPS image URL.'),
-}).transform(data => ({ ...data, mrpPaise: data.mrpPaise ?? data.pricePaise }))
-  .refine(data => data.pricePaise <= data.mrpPaise, { path: ['pricePaise'], message: 'Selling price must not exceed MRP.' }) });
+export const storeProductCreate = z.object({
+  submissionId: z.uuid(),
+  name: text(120).min(1),
+  pricePaise: money,
+  availableQty: quantity,
+  imageUrl: text(500).refine(value => /^https?:\/\//i.test(value) && URL.canParse(value), 'Enter a valid HTTP or HTTPS image URL.'),
+});
 
 const minutes = z.number().int().min(0).max(1440);
 export const storeEdit = z.object({ name: text(120).min(1), active: z.boolean(), hours: z.array(z.object({

@@ -18,7 +18,7 @@ export default function NotificationsPage() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Notifications</h1>
-          <p className="page-subtitle">Order alerts, product approvals &amp; payouts</p>
+          <p className="page-subtitle">Order alerts and payouts</p>
         </div>
       </div>
 

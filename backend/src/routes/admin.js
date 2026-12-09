@@ -20,7 +20,6 @@ import {
   Notification,
   Order,
   Product,
-  ProductApprovalRequest,
   Promotion,
   Rider,
   Settlement,
@@ -907,76 +906,6 @@ export function createAdminRouter({ getIo }) {
       );
       if (!reg) throw new ApiError(409, 'REGISTRATION_CLOSED', 'No pending application was found.');
       res.json({ ok: true, registration: reg });
-    } catch (err) { next(err); }
-  });
-
-  // Product Approval Requests
-  router.get('/product-approval-requests', requireRole('admin'), async (req, res, next) => {
-    try {
-      const filter = req.query.status ? { status: req.query.status } : {};
-      const items = await ProductApprovalRequest.find(filter).populate('vendorId', 'name').populate('storeId', 'name').sort({ createdAt: -1 }).lean();
-      res.json({ items });
-    } catch (err) { next(err); }
-  });
-
-  router.post('/product-approval-requests/:id/approve', requireRole('admin'), async (req, res) => {
-    const result = await runInTransaction(async session => {
-      const request = await ProductApprovalRequest.findById(req.params.id).session(session);
-      if (!request) throw new ApiError(404, 'NOT_FOUND', 'Request not found.');
-      if (request.status === 'approved') return { request };
-      if (request.status !== 'pending') throw new ApiError(409, 'REQUEST_NOT_PENDING', 'Only pending requests can be approved.');
-
-      const p = request.product;
-      const [product] = await Product.create([{
-        sku: p.sku || `PRODUCT-${request.id.toUpperCase()}`,
-        name: p.name,
-        nameTe: p.nameTe || '',
-        aliases: p.aliases || [],
-        category: p.category || 'general',
-        unit: p.unit || '1 unit',
-        description: p.description || '',
-        imageUrl: p.imageUrl || '/assets/products/rice.svg',
-        mrpPaise: p.mrpPaise,
-        pricePaise: p.pricePaise,
-        active: true,
-      }], { session });
-
-      await Inventory.create([{
-        store: request.storeId, product: product._id, availableQty: request.availableQty,
-        pricePaise: p.pricePaise, mrpPaise: p.mrpPaise, active: true,
-      }], { session });
-
-      request.status = 'approved';
-      request.approvedProductId = product._id;
-      request.adminNote = req.body?.note || 'Approved';
-      await request.save({ session });
-
-      await Notification.create([{
-        user: request.submittedBy,
-        title: 'Product Approved',
-        body: `${p.name} has been approved and added to your store.`,
-        status: 'sent',
-        sentAt: new Date(),
-      }], { session });
-      return { request, product };
-    });
-    res.json({ ok: true, ...result });
-  });
-
-  router.post('/product-approval-requests/:id/reject', requireRole('admin'), async (req, res, next) => {
-    try {
-      const request = await ProductApprovalRequest.findOneAndUpdate(
-        { _id: req.params.id, status: 'pending' },
-        { status: 'rejected', adminNote: req.body?.note || 'Rejected by admin' },
-        { returnDocument: 'after' },
-      );
-      if (!request) {
-        const existing = await ProductApprovalRequest.findById(req.params.id);
-        if (!existing) throw new ApiError(404, 'NOT_FOUND', 'Request not found.');
-        if (existing.status === 'rejected') return res.json({ ok: true, request: existing });
-        throw new ApiError(409, 'REQUEST_NOT_PENDING', 'Only pending requests can be rejected.');
-      }
-      res.json({ ok: true, request });
     } catch (err) { next(err); }
   });
 

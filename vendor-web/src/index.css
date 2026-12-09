@@ -113,7 +113,7 @@ tr:hover td { background: var(--bg); }
 /* Forms */
 .form-group { margin-bottom: 16px; }
 label.form-group { display: block; }
-.product-request-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
+.product-create-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
 .product-thumbnail { display: block; object-fit: cover; border-radius: 8px; }
 .form-label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
 .form-input, .form-select, .form-textarea {

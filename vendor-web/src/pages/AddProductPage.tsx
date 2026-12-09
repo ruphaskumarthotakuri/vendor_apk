@@ -1,15 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { api, Product, productImageUrl, Store, uploadProductImage } from '../api';
 import { ProductImageField } from '../../../ui/ProductImageField';
 import { useToast } from '../App';
 
 import { ProductThumbnail, formatPrice } from '../ProductThumbnail';
 
-const emptyRequest = { name: '', price: '', quantity: '', imageUrl: '' };
+const emptyProduct = { name: '', price: '', quantity: '', imageUrl: '' };
 
 export default function AddProductPage() {
   const { showToast } = useToast();
-  const [tab, setTab] = useState<'catalogue' | 'new'>('catalogue');
+  const [tab, setTab] = useState<'catalogue' | 'new'>('new');
   const [stores, setStores] = useState<Store[]>([]);
   const [storeId, setStoreId] = useState('');
   const [q, setQ] = useState('');
@@ -19,8 +19,9 @@ export default function AddProductPage() {
   const [qty, setQty] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
 
-  const [savingRequest, setSavingRequest] = useState(false);
-  const [reqForm, setReqForm] = useState(emptyRequest);
+  const [savingProduct, setSavingProduct] = useState(false);
+  const [productForm, setProductForm] = useState(emptyProduct);
+  const submissionId = useRef<string | null>(null);
 
   useEffect(() => {
     api.stores().then(res => {
@@ -53,28 +54,28 @@ export default function AddProductPage() {
     }
   }
 
-  async function handleSubmitNewRequest(e: React.FormEvent) {
+  async function handleCreateProduct(e: React.FormEvent) {
     e.preventDefault();
-    if (uploadingImage || savingRequest) return;
+    if (uploadingImage || savingProduct) return;
     if (!storeId) return showToast('No store found', 'error');
-    if (!reqForm.imageUrl.trim()) return showToast('Upload a product image or enter its URL.', 'error');
-    setSavingRequest(true);
+    if (!productForm.imageUrl.trim()) return showToast('Upload a product image or enter its URL.', 'error');
+    setSavingProduct(true);
     try {
-      await api.submitProductRequest({
-        storeId,
-        availableQty: Number(reqForm.quantity),
-        product: {
-          name: reqForm.name.trim(),
-          pricePaise: Math.round(Number(reqForm.price) * 100),
-          imageUrl: reqForm.imageUrl.trim(),
-        },
+      submissionId.current ??= crypto.randomUUID();
+      await api.createStoreProduct(storeId, {
+        submissionId: submissionId.current,
+        name: productForm.name.trim(),
+        pricePaise: Math.round(Number(productForm.price) * 100),
+        availableQty: Number(productForm.quantity),
+        imageUrl: productForm.imageUrl.trim(),
       });
-      showToast('New product submitted for admin approval!', 'success');
-      setReqForm(emptyRequest);
+      submissionId.current = null;
+      showToast(`${productForm.name.trim()} added to your store.`, 'success');
+      setProductForm(emptyProduct);
     } catch (err: any) {
       showToast(err.message, 'error');
     } finally {
-      setSavingRequest(false);
+      setSavingProduct(false);
     }
   }
 
@@ -83,18 +84,18 @@ export default function AddProductPage() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Add Product</h1>
-          <p className="page-subtitle">Pick from the central catalogue or request a new product</p>
+          <p className="page-subtitle">Add a new product to your store or pick one from the central catalogue</p>
         </div>
         {stores.length > 1 && (
-          <select className="form-select" aria-label="Store" style={{ width: 220 }} value={storeId} disabled={savingRequest || uploadingImage} onChange={e => setStoreId(e.target.value)}>
+          <select className="form-select" aria-label="Store" style={{ width: 220 }} value={storeId} disabled={savingProduct || uploadingImage} onChange={e => setStoreId(e.target.value)}>
             {stores.map(s => <option key={s._id} value={s._id}>{s.name}</option>)}
           </select>
         )}
       </div>
 
       <div className="tabs">
+        <button className={`tab ${tab === 'new' ? 'active' : ''}`} onClick={() => setTab('new')}>New Product</button>
         <button className={`tab ${tab === 'catalogue' ? 'active' : ''}`} onClick={() => setTab('catalogue')}>Search Central Catalogue</button>
-        <button className={`tab ${tab === 'new' ? 'active' : ''}`} onClick={() => setTab('new')}>Request New Product</button>
       </div>
 
       {tab === 'catalogue' ? (
@@ -127,27 +128,27 @@ export default function AddProductPage() {
         </div>
       ) : (
         <div className="card" style={{ maxWidth: 620 }}>
-          <form onSubmit={handleSubmitNewRequest}>
+          <form onSubmit={handleCreateProduct}>
             <label className="form-group">
               <span className="form-label">Product Name *</span>
-              <input className="form-input" value={reqForm.name} maxLength={120} pattern=".*\S.*"
-                onChange={e => setReqForm(form => ({ ...form, name: e.target.value }))} required />
+              <input className="form-input" value={productForm.name} maxLength={120} pattern=".*\S.*"
+                onChange={e => setProductForm(form => ({ ...form, name: e.target.value }))} required />
             </label>
-            <div className="product-request-fields">
+            <div className="product-create-fields">
               <label className="form-group">
                 <span className="form-label">Price (₹) *</span>
-                <input className="form-input" type="number" min={0.01} max={1000000} step={0.01} value={reqForm.price}
-                  onChange={e => setReqForm(form => ({ ...form, price: e.target.value }))} required />
+                <input className="form-input" type="number" min={0.01} max={1000000} step={0.01} value={productForm.price}
+                  onChange={e => setProductForm(form => ({ ...form, price: e.target.value }))} required />
               </label>
               <label className="form-group">
                 <span className="form-label">Quantity *</span>
-                <input className="form-input" type="number" min={0} max={1000000} step={1} value={reqForm.quantity}
-                  onChange={e => setReqForm(form => ({ ...form, quantity: e.target.value }))} required />
+                <input className="form-input" type="number" min={0} max={1000000} step={1} value={productForm.quantity}
+                  onChange={e => setProductForm(form => ({ ...form, quantity: e.target.value }))} required />
               </label>
             </div>
-            <div className="form-group"><ProductImageField value={reqForm.imageUrl} onChange={imageUrl => setReqForm(form => ({ ...form, imageUrl }))}
+            <div className="form-group"><ProductImageField value={productForm.imageUrl} onChange={imageUrl => setProductForm(form => ({ ...form, imageUrl }))}
               upload={uploadProductImage} uploading={uploadingImage} onUploading={setUploadingImage} inputClass="form-input" resolveImage={productImageUrl} /></div>
-            <button className="btn btn-primary" disabled={!storeId || uploadingImage || savingRequest}>Submit for Admin Approval</button>
+            <button className="btn btn-primary" disabled={!storeId || uploadingImage || savingProduct}>{savingProduct ? 'Adding product…' : 'Add Product'}</button>
           </form>
         </div>
       )}

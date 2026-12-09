@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
-import { api, formatPaise, productImageUrl, statusBadgeClass } from '../api';
+import { api, formatPaise, statusBadgeClass } from '../api';
 
-export function VendorManagementPage({ section }: { section: 'vendor-approvals' | 'product-approvals' | 'settlements' }) {
+export function VendorManagementPage({ section }: { section: 'vendor-approvals' | 'settlements' }) {
   const [registrations, setRegistrations] = useState<any[]>([]);
-  const [productReqs, setProductReqs] = useState<any[]>([]);
   const [settlements, setSettlements] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState('');
@@ -26,9 +25,6 @@ export function VendorManagementPage({ section }: { section: 'vendor-approvals' 
         setRegistrations(res.items);
         setVillages(villageData.villages.filter(v => v.active));
         setVendors(vendorData.vendors);
-      } else if (section === 'product-approvals') {
-        const res = await api<{ items: any[] }>('/admin/product-approval-requests');
-        setProductReqs(res.items);
       } else {
         const [res, storeData] = await Promise.all([api<{ items: any[] }>('/admin/settlements'), api<{ stores: typeof stores }>('/admin/stores')]);
         setSettlements(res.items);
@@ -69,7 +65,6 @@ export function VendorManagementPage({ section }: { section: 'vendor-approvals' 
         <div>
           <h2>
             {section === 'vendor-approvals' && 'Vendor Registrations'}
-            {section === 'product-approvals' && 'Vendor Product Approvals'}
             {section === 'settlements' && 'Vendor Settlements'}
           </h2>
           {msg && <p className="muted" style={{ color: '#b91c1c' }}>{msg}</p>}
@@ -133,35 +128,6 @@ export function VendorManagementPage({ section }: { section: 'vendor-approvals' 
                 </tr>
               ))}
               {registrations.length === 0 && <tr><td colSpan={6} className="muted">No vendor registrations yet.</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      ) : section === 'product-approvals' ? (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr><th>Product</th><th>Store</th><th>Price</th><th>Quantity</th><th>Status</th><th>Actions</th></tr>
-            </thead>
-            <tbody>
-              {productReqs.map(req => (
-                <tr key={req._id}>
-                  <td>{req.product?.imageUrl && <img src={productImageUrl(req.product.imageUrl)} alt="Submitted product" width={48} height={48} style={{ objectFit: 'cover', borderRadius: 6 }} />}
-                    <strong>{req.product?.name}</strong></td>
-                  <td>{req.storeId?.name || '—'}</td>
-                  <td>{formatPaise(req.product?.pricePaise)}</td>
-                  <td>{req.availableQty ?? 0}</td>
-                  <td><span className={statusBadgeClass(req.status === 'approved' ? 'paid' : req.status === 'rejected' ? 'failed' : 'pending')}>{req.status}</span></td>
-                  <td>
-                    {req.status === 'pending' && (
-                      <div className="row gap-sm">
-                        <button className="btn btn-primary btn-sm" onClick={() => act(`/admin/product-approval-requests/${req._id}/approve`)}>Approve</button>
-                        <button className="btn btn-danger btn-sm" onClick={() => act(`/admin/product-approval-requests/${req._id}/reject`, { note: 'Invalid details' })}>Reject</button>
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {productReqs.length === 0 && <tr><td colSpan={6} className="muted">No product requests yet.</td></tr>}
             </tbody>
           </table>
         </div>

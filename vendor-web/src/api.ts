@@ -66,8 +66,8 @@ export const api = {
   bulkInventory: (storeId: string, updates: unknown[]) => req<{ updated: number }>('PUT', `/vendor/store/${storeId}/inventory`, { updates }),
 
   // Product requests
-  submitProductRequest: (data: Record<string, unknown>) => req('POST', '/vendor/products/request', data),
-  myProductRequests: () => req<{ items: ProductRequest[] }>('GET', '/vendor/products/requests'),
+  createStoreProduct: (storeId: string, data: { submissionId: string; name: string; pricePaise: number; availableQty: number; imageUrl: string }) =>
+    req<{ product: Product }>('POST', `/vendor/store/${storeId}/products`, data),
 
   // Orders
   orders: (status?: string, page = 1, filters: { q?: string; from?: string; to?: string; limit?: number } = {}) =>
@@ -99,7 +99,6 @@ export interface RegistrationVillage { _id: string; name: string; district?: str
 export interface DashboardData { todayOrders: number; pending: number; preparing: number; completed: number; cancelled: number; todaySalesPaise: number; activeProducts: number; outOfStock: number; lowStock: number; pendingSettlements: number; pendingSettlementPaise: number; }
 export interface Product { _id: string; name: string; nameTe: string; sku: string; imageUrl: string; unit: string; category: string; mrpPaise: number; pricePaise: number; }
 export interface InventoryRow { _id: string; product: Product; availableQty: number; reservedQty: number; pricePaise: number; mrpPaise: number; active: boolean; updatedAt: string; }
-export interface ProductRequest { _id: string; product: { name: string; imageUrl: string; pricePaise: number }; availableQty?: number; status: string; createdAt: string; adminNote: string; }
 export interface Order {
   _id: string;
   orderNumber: string;
